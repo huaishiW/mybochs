@@ -3,6 +3,10 @@
 #include <setjmp.h>
 
 #include "decoder.h"
+#include "instrument.h"
+#include "instr.h"
+#include "tlb.h"
+#include "icache.h"
 
 class BX_CPU_C;
 class BX_MEM_C;
@@ -145,6 +149,10 @@ public:
     Bit64u icount; //cpu.h 955
     Bit64u icount_last_sync;
 
+    Bit32u  pending_event;
+    Bit32u  event_mask;
+    Bit32u  async_event; // keep 32-bit because of BX_ASYNC_EVENT_STOP_TRACE
+
     // 对于例外情况 for exceptions
     static jmp_buf jmp_buf_env;  //cpu.h 1252
     unsigned last_exception_type;
@@ -152,6 +160,24 @@ public:
 #if BX_SUPPORT_HANDLERS_CHAINING_SPEEDUPS //cpu.h 1255
     const volatile Bit8u* cpuloop_stack_anchor = NULL;
 #endif
+
+    // Boundaries of current code page, based on EIP
+    bx_address eipPageBias;
+    Bit32u     eipPageWindowSize;
+    const Bit8u* eipFetchPtr;
+    bx_phy_address pAddrFetchPage; // Guest physical address of current instruction page
+
+    // Boundaries of current stack page, based on ESP
+    bx_address espPageBias;        // Linear address of current stack page
+    Bit32u     espPageWindowSize;
+    const Bit8u* espHostPtr;
+    bx_phy_address pAddrStackPage; // Guest physical address of current stack page
+
+    // An instruction cache.  Each entry should be exactly 32 bytes, and
+    // this structure should be aligned on a 32-byte boundary to be friendly
+    // with the host cache lines.
+    bxICache_c iCache BX_CPP_AlignN(32);
+    Bit32u fetchModeMask;
 
     //接下来是某些辅助功能 now for some ancillary functions...
     void cpu_loop(void);  // cpu.h 4476
@@ -167,4 +193,20 @@ public:
 #if BX_SUPPORT_X86_64
     BX_SMF BX_CPP_INLINE Bit64u get_rip(void) { return (BX_CPU_THIS_PTR gen_reg[BX_64BIT_REG_RIP].rrx); }
 #endif
+
+    BX_SMF bxICacheEntry_c* serveICacheMiss(Bit32u eipBiased, bx_phy_address pAddr);
+    BX_SMF bxICacheEntry_c* getICacheEntry(void);
+    BX_SMF bool mergeTraces(bxICacheEntry_c* entry, bxInstruction_c* i, bx_phy_address pAddr);
+
+    BX_SMF void prefetch(void);
+    BX_SMF void updateFetchModeMask(void);
+    BX_SMF BX_CPP_INLINE void invalidate_prefetch_q(void)
+    {
+        BX_CPU_THIS_PTR eipPageWindowSize = 0;
+    }
+
+    BX_SMF BX_CPP_INLINE void invalidate_stack_cache(void)
+    {
+        BX_CPU_THIS_PTR espPageWindowSize = 0;
+    }
 };

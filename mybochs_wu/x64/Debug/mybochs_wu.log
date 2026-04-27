@@ -1,18 +1,4 @@
-﻿  main.cpp
-  wucpu.cpp
-D:\mybochs_wu\wucpu.cpp(54,5): error C3928: "->": 带圆括号的声明符后不允许尾随返回类型
-D:\mybochs_wu\wucpu.cpp(54,21): error C3613: “->”后缺少返回类型(假定为“int”)
-D:\mybochs_wu\wucpu.cpp(54,5): error C4430: 缺少类型说明符 - 假定为 int。注意: C++ 不支持默认 int
-D:\mybochs_wu\wucpu.cpp(54,5): error C2040: “bx_cpu”:“int &”与“BX_CPU_C”的间接寻址级别不同
-D:\mybochs_wu\wucpu.cpp(54,21): error C2146: 语法错误: 缺少“;”(在标识符“prev_rip”的前面)
-D:\mybochs_wu\wucpu.cpp(55,5): error C3928: "->": 带圆括号的声明符后不允许尾随返回类型
-D:\mybochs_wu\wucpu.cpp(55,21): error C3613: “->”后缺少返回类型(假定为“int”)
-D:\mybochs_wu\wucpu.cpp(55,5): error C4430: 缺少类型说明符 - 假定为 int。注意: C++ 不支持默认 int
-D:\mybochs_wu\wucpu.cpp(55,5): error C2040: “bx_cpu”:“int &”与“BX_CPU_C”的间接寻址级别不同
-D:\mybochs_wu\wucpu.cpp(55,21): error C2146: 语法错误: 缺少“;”(在标识符“speculative_rsp”的前面)
-D:\mybochs_wu\wucpu.cpp(66,5): error C2059: 语法错误:“while”
-D:\mybochs_wu\wucpu.cpp(66,15): error C2143: 语法错误: 缺少“;”(在“{”的前面)
-D:\mybochs_wu\wucpu.cpp(66,15): error C2447: “{”: 缺少函数标题(是否是老式的形式表?)
-D:\mybochs_wu\wucpu.cpp(129,1): error C2059: 语法错误:“}”
-D:\mybochs_wu\wucpu.cpp(129,1): error C2143: 语法错误: 缺少“;”(在“}”的前面)
-  正在生成代码...
+﻿  icache.cpp
+D:\mybochs_wu\icache.cpp(18,9): warning C4101: “ret”: 未引用的局部变量
+main.obj : error LNK2019: 无法解析的外部符号 "public: __cdecl bx_pc_system_c::bx_pc_system_c(void)" (??0bx_pc_system_c@@QEAA@XZ)，函数 "void __cdecl `dynamic initializer for 'bx_pc_system''(void)" (??__Ebx_pc_system@@YAXXZ) 中引用了该符号
+D:\mybochs_wu\x64\Debug\mybochs_wu.exe : fatal error LNK1120: 1 个无法解析的外部命令

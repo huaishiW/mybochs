@@ -1,6 +1,8 @@
 #include "bochs.h"
 #include "wucpu.h"
 
+#include "pc_system.h"
+#include "cpustats.h"
 
 //cpu.cc 33
 #if BX_SUPPORT_HANDLERS_CHAINING_SPEEDUPS
@@ -44,8 +46,9 @@ void BX_CPU_C::cpu_loop(void)
 #if BX_GDBSTUB
         if (gdbstub_instruction_epilog() || bx_dbg.gdbstub_enabled) return;
 #endif
-#endif
+
     }
+#endif
 
     // We get here either by a normal function call, or by a longjmp
     // back from an exception() call.  In either case, commit the
@@ -65,6 +68,7 @@ void BX_CPU_C::cpu_loop(void)
 
     while (1) {
 
+#if 0 //注释，这一部分是中断的
         // check on events which occurred for previous instructions (traps)
         // and ones which are asynchronous to the CPU (hardware interrupts)
         if (BX_CPU_THIS_PTR async_event) {
@@ -73,6 +77,7 @@ void BX_CPU_C::cpu_loop(void)
                 return;
             }
         }
+#endif
 
         bxICacheEntry_c* entry = getICacheEntry();
         bxInstruction_c* i = entry->i;
@@ -87,7 +92,7 @@ void BX_CPU_C::cpu_loop(void)
 
             BX_SYNC_TIME_IF_SINGLE_PROCESSOR(0);
 
-            if (BX_CPU_THIS_PTR async_event) break;
+        //注释    if (BX_CPU_THIS_PTR async_event) break;
 
             i = getICacheEntry()->i;
         }
@@ -123,8 +128,46 @@ void BX_CPU_C::cpu_loop(void)
 #endif
 
         // clear stop trace magic indication that probably was set by repeat or branch32/64
-        BX_CPU_THIS_PTR async_event &= ~BX_ASYNC_EVENT_STOP_TRACE;
+    //注释    BX_CPU_THIS_PTR async_event &= ~BX_ASYNC_EVENT_STOP_TRACE;
 
     }  // while (1)
 }
 
+#include "ia_opcodes.h"
+
+bxICacheEntry_c* BX_CPU_C::getICacheEntry(void)
+{
+    bx_address eipBiased = RIP + BX_CPU_THIS_PTR eipPageBias;
+
+    if (eipBiased >= BX_CPU_THIS_PTR eipPageWindowSize) {
+        // 注释  prefetch();
+        eipBiased = RIP + BX_CPU_THIS_PTR eipPageBias;
+    }
+
+    INC_ICACHE_STAT(iCacheLookups);
+
+    bx_phy_address pAddr = BX_CPU_THIS_PTR pAddrFetchPage + eipBiased;
+    bxICacheEntry_c* entry = BX_CPU_THIS_PTR iCache.find_entry(pAddr, BX_CPU_THIS_PTR fetchModeMask);
+
+    if (entry == NULL)
+    {
+        // iCache miss. No validated instruction with matching fetch parameters
+        // is in the iCache.
+        INC_ICACHE_STAT(iCacheMisses);
+        entry = serveICacheMiss((Bit32u)eipBiased, pAddr);
+    }
+
+#if BX_SUPPORT_CET
+    if (WaitingForEndbranch(CPL)) {
+        bxInstruction_c* i = entry->i;
+        if (i->getIaOpcode() != (long64_mode() ? BX_IA_ENDBRANCH64 : BX_IA_ENDBRANCH32) && i->getIaOpcode() != BX_IA_INT3) {
+            if (LegacyEndbranchTreatment(CPL)) {
+                BX_ERROR(("Endbranch is expected for CPL=%d", CPL));
+                exception(BX_CP_EXCEPTION, BX_CP_ENDBRANCH);
+            }
+        }
+    }
+#endif
+
+    return entry;
+}

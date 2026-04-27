@@ -21,6 +21,12 @@
     <ClCompile Include="main.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="icache.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="pc_system.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="wucpu.h">
@@ -51,6 +57,24 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="features.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="icache.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="tlb.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="instr.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="instrument.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ia_opcodes.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="cpustats.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

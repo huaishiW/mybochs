@@ -123,19 +123,27 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="icache.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="pc_system.cpp" />
     <ClCompile Include="wucpu.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="bochs.h" />
     <ClInclude Include="bswap.h" />
     <ClInclude Include="config.h" />
+    <ClInclude Include="cpustats.h" />
     <ClInclude Include="decoder.h" />
     <ClInclude Include="features.h" />
+    <ClInclude Include="ia_opcodes.h" />
+    <ClInclude Include="icache.h" />
+    <ClInclude Include="instr.h" />
+    <ClInclude Include="instrument.h" />
     <ClInclude Include="logio.h" />
     <ClInclude Include="osdep.h" />
     <ClInclude Include="pc_system.h" />
     <ClInclude Include="setjmp.h" />
+    <ClInclude Include="tlb.h" />
     <ClInclude Include="wucpu.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
