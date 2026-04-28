@@ -2,3 +2,7 @@
 .vsidx
 .suo
 .user
+x64/
+*.exe
+*.log
+*.tlog

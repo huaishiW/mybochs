@@ -4,3 +4,9 @@
 void   initialize(Bit32u ips) {
 
 }
+
+// constructor
+bx_pc_system_c::bx_pc_system_c()
+{
+	
+}
