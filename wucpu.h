@@ -10,9 +10,30 @@
 #include "tlb.h"
 #include "icache.h"
 
-void qwq() {
-    printf("qwq");
-}
+extern void qwq();
+
+enum BX_Exception {
+    BX_DE_EXCEPTION = 0, // Divide Error (fault)
+    BX_DB_EXCEPTION = 1, // Debug (fault/trap)
+    BX_BP_EXCEPTION = 3, // Breakpoint (trap)
+    BX_OF_EXCEPTION = 4, // Overflow (trap)
+    BX_BR_EXCEPTION = 5, // BOUND (fault)
+    BX_UD_EXCEPTION = 6,
+    BX_NM_EXCEPTION = 7,
+    BX_DF_EXCEPTION = 8,
+    BX_TS_EXCEPTION = 10,
+    BX_NP_EXCEPTION = 11,
+    BX_SS_EXCEPTION = 12,
+    BX_GP_EXCEPTION = 13,
+    BX_PF_EXCEPTION = 14,
+    BX_MF_EXCEPTION = 16,
+    BX_AC_EXCEPTION = 17,
+    BX_MC_EXCEPTION = 18,
+    BX_XM_EXCEPTION = 19,
+    BX_VE_EXCEPTION = 20,
+    BX_CP_EXCEPTION = 21, // Control Protection (fault)
+    BX_SX_EXCEPTION = 30  // SVM Security Exception (fault)
+};
 
 enum BxCpuMode {
     BX_MODE_IA32_REAL = 0,        // CR0.PE=0                |
@@ -172,6 +193,17 @@ typedef void (*xmm_pfp_3op_mask)(BxPackedXmmRegister* opdst, const BxPackedXmmRe
 
 class BOCHSAPI BX_CPU_C {
 public:
+
+#if 0 //注释，暂时用不上
+#if BX_CPU_LEVEL >= 4
+    bx_cpuid_t* cpuid;
+#endif
+#endif
+
+    Bit32u ia_extensions_bitmask[BX_ISA_EXTENSIONS_ARRAY_SIZE];
+
+#define BX_CPUID_SUPPORT_ISA_EXTENSION(feature) \
+   (BX_CPU_THIS_PTR ia_extensions_bitmask[feature/32] & (1<<(feature%32)))
 
     /* user segment register set */
     bx_segment_reg_t  sregs[6];
@@ -3271,4 +3303,32 @@ public:
     BX_SMF void init_FetchDecodeTables(void);
     BX_SMF int  assignHandler(bxInstruction_c* i, Bit32u fetchModeMask);
 
+    BX_SMF bool handleAsyncEvent(void);
+    BX_SMF bool handleWaitForEvent(void);
+    BX_SMF void HandleExtInterrupt(void);
+    BX_SMF Bit8u interrupt_acknowledge(void);
+
+    BX_SMF void boundaryFetch(const Bit8u* fetchPtr, unsigned remainingInPage, bxInstruction_c*);
+
+    BX_SMF bool exception_push_error(unsigned vector);
+    BX_SMF int  get_exception_type(unsigned vector);
+    BX_SMF void exception(unsigned vector, Bit16u error_code)
+        BX_CPP_AttrNoReturn();
+    BX_SMF void init_SMRAM(void);
+    BX_SMF int  int_number(unsigned s);
+
+    BX_SMF bool SetCR0(bxInstruction_c* i, bx_address val);
+    BX_SMF bool check_CR0(bx_address val) BX_CPP_AttrRegparmN(1);
+    BX_SMF bool SetCR3(bx_address val) BX_CPP_AttrRegparmN(1);
+};
+
+enum {
+    BX_FETCH_MODE_IS32_MASK = (1 << 0),
+    BX_FETCH_MODE_IS64_MASK = (1 << 1),
+    BX_FETCH_MODE_FPU_MMX_OK = (1 << 2),
+    BX_FETCH_MODE_SSE_OK = (1 << 3),
+    BX_FETCH_MODE_AVX_OK = (1 << 4),
+    BX_FETCH_MODE_OPMASK_OK = (1 << 5),
+    BX_FETCH_MODE_EVEX_OK = (1 << 6),
+    BX_FETCH_MODE_AMX_OK = (1 << 7)
 };

@@ -5,6 +5,43 @@
 #include "instr.h"
 
 #include "fetchdecode.h"
+#include "fetchdecode_opmap.h"
+
+///////////////////////////
+// prefix bytes
+// opcode bytes
+// modrm/sib
+// address displacement
+// immediate constant
+///////////////////////////
+
+// common fetchdecode32/64 opcode tables
+//extern const Bit64u* BxOpcodeTable0F38[];
+//extern const Bit64u* BxOpcodeTable0F3A[];
+
+#include "fetchdecode_x87.h"
+
+#if BX_SUPPORT_AVX
+//extern const Bit64u* BxOpcodeTableVEX[];
+//extern const Bit64u* BxOpcodeTableXOP[];
+#endif
+
+#if BX_SUPPORT_EVEX
+//extern const Bit64u* BxOpcodeTableEVEX[];
+#endif
+
+extern int decoder_simple32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder_creg32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder32_fp_escape(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder32_3dnow(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder_vex32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder_evex32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder_xop32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder_ud32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder32_nop(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+extern int decoder32_modrm(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+
 
 typedef int (*BxFetchDecode32Ptr)(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
 
@@ -577,6 +614,867 @@ static BxOpcodeDecodeDescriptor32 decode32_descriptor[] =
     /* 0F FF */ { &decoder_simple32, BxOpcodeTable0FFF }
 };
 
+extern const Bit8u* decodeModrm32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned mod, unsigned nnn, unsigned rm);
+extern const Bit8u* parseModrm32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, struct bx_modrm* modrm);
+extern int fetchImmediate(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, Bit16u ia_opcode, bool is_64);
+extern Bit16u findOpcode(const Bit64u* opMap, Bit32u opMsk);
+
+const Bit8u* parseModrm32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, struct bx_modrm* modrm)
+{
+    // opcode requires modrm byte
+    if (remain == 0)
+        return NULL;
+    remain--;
+    unsigned b2 = *iptr++;
+
+    // Keep original modrm byte
+    modrm->modrm = b2;
+
+    // Parse mod-nnn-rm and related bytes
+    modrm->mod = b2 & 0xc0; // leave unshifted
+    modrm->nnn = (b2 >> 3) & 0x7;
+    modrm->rm = b2 & 0x7;
+
+    if (modrm->mod == 0xc0) { // mod == 11b
+        i->assertModC0();
+    }
+    else {
+//注释        iptr = decodeModrm32(iptr, remain, i, modrm->mod, modrm->nnn, modrm->rm);
+    }
+
+    return iptr;
+}
+
+unsigned evex_displ8_compression(const bxInstruction_c* i, unsigned ia_opcode, unsigned src, unsigned type, unsigned vex_w)
+{
+    if (src == BX_SRC_RM) {
+        switch (type) {
+        case BX_GPR64:
+            return 8;
+        case BX_GPR32:
+            return 4;
+        case BX_GPR16:
+            return 2;
+        }
+
+        return 1;
+    }
+
+    // VMOVDDUP special case
+#if BX_SUPPORT_EVEX
+    if ((ia_opcode == BX_IA_EVEX_VMOVDDUP_VpdWpd || ia_opcode == BX_IA_EVEX_VMOVDDUP_VpdWpd_Kmask) && (i->getVL() == BX_VL128))
+        return 8;
+#endif
+
+    unsigned len = i->getVL();
+    if (len == BX_NO_VL) len = BX_VL128;
+
+    switch (type) {
+    case BX_VMM_FULL_VECTOR:
+#if BX_SUPPORT_EVEX
+        if (i->getEvexb()) // broadcast
+            return (4 << vex_w);
+        else
+#endif
+            return (16 * len);
+
+    case BX_VMM_FULL_VECTOR_W:
+#if BX_SUPPORT_EVEX
+        if (i->getEvexb()) // broadcast
+            return 2;
+        else
+#endif
+            return (16 * len);
+
+    case BX_VMM_SCALAR_BYTE:
+        return 1;
+
+    case BX_VMM_SCALAR_WORD:
+        return 2;
+
+    case BX_VMM_SCALAR_DWORD:
+        return 4;
+
+    case BX_VMM_SCALAR_QWORD:
+        return 8;
+
+    case BX_VMM_SCALAR:
+        return (4 << vex_w);
+
+    case BX_VMM_HALF_VECTOR:
+#if BX_SUPPORT_EVEX
+        if (i->getEvexb()) // broadcast
+            return (4 << vex_w);
+        else
+#endif
+            return (8 * len);
+
+    case BX_VMM_HALF_VECTOR_W:
+#if BX_SUPPORT_EVEX
+        if (i->getEvexb()) // broadcast
+            return 2;
+        else
+#endif
+            return (8 * len);
+
+    case BX_VMM_QUARTER_VECTOR:
+        return (4 * len);
+
+    case BX_VMM_QUARTER_VECTOR_W:
+#if BX_SUPPORT_EVEX
+        if (i->getEvexb()) // broadcast
+            return 2;
+        else
+#endif
+            return (4 * len);
+
+    case BX_VMM_EIGHTH_VECTOR:
+#if BX_SUPPORT_EVEX
+//注释在logio.h中        BX_ASSERT(!i->getEvexb());
+#endif
+        return (2 * len);
+
+    case BX_VMM_VEC128:
+        return 16;
+
+    case BX_VMM_VEC256:
+        return 32;
+    }
+
+    return 1;
+}
+
+BxDecodeError assign_srcs(bxInstruction_c* i, unsigned ia_opcode, unsigned nnn, unsigned rm)
+{
+    for (unsigned n = 0; n <= 3; n++) {
+        unsigned src = (unsigned)BxOpcodesTable[ia_opcode].src[n];
+        unsigned type = BX_DISASM_SRC_TYPE(src);
+        unsigned index = BX_DISASM_SRC_ORIGIN(src);
+        switch (index) {
+        case BX_SRC_NONE:
+        case BX_SRC_IMM:
+        case BX_SRC_BRANCH_OFFSET:
+        case BX_SRC_IMPLICIT:
+            break;
+        case BX_SRC_EAX:
+            i->setSrcReg(n, 0);
+            break;
+        case BX_SRC_NNN:
+            i->setSrcReg(n, nnn);
+            break;
+        case BX_SRC_RM:
+            if (i->modC0()) {
+                i->setSrcReg(n, rm);
+            }
+            else {
+                unsigned tmpreg = BX_TMP_REGISTER;
+                if (type == BX_VMM_REG) tmpreg = BX_VECTOR_TMP_REGISTER;
+                i->setSrcReg(n, tmpreg);
+            }
+            break;
+        case BX_SRC_VECTOR_RM:
+            if (i->modC0()) {
+                i->setSrcReg(n, rm);
+            }
+            else {
+                i->setSrcReg(n, BX_VECTOR_TMP_REGISTER);
+            }
+            break;
+        default:
+//注释在logio.h中            BX_FATAL(("assign_srcs: unknown definition %d for src %d", src, n));
+            break;
+        }
+    }
+
+    return BX_DECODE_OK;
+}
+
+#if BX_SUPPORT_AVX
+BxDecodeError assign_srcs(bxInstruction_c* i, unsigned ia_opcode, bool is_64, unsigned nnn, unsigned rm, unsigned vvv, unsigned vex_w, bool had_evex = false, bool displ8 = false)
+{
+    bool use_vvv = false;
+#if BX_SUPPORT_EVEX
+    unsigned displ8_scale = 1;
+#endif
+
+    // assign sources
+    for (unsigned n = 0; n <= 3; n++) {
+        unsigned src = (unsigned)BxOpcodesTable[ia_opcode].src[n];
+        unsigned type = BX_DISASM_SRC_TYPE(src);
+        src = BX_DISASM_SRC_ORIGIN(src);
+#if BX_SUPPORT_EVEX
+        bool mem_src = false;
+#endif
+
+        switch (src) {
+        case BX_SRC_NONE:
+        case BX_SRC_IMM:
+        case BX_SRC_BRANCH_OFFSET:
+        case BX_SRC_IMPLICIT:
+            break;
+        case BX_SRC_EAX:
+            i->setSrcReg(n, 0);
+            break;
+        case BX_SRC_NNN:
+            i->setSrcReg(n, nnn);
+#if BX_SUPPORT_EVEX
+            if (type == BX_KMASK_REG) {
+                if (nnn >= 8) return BX_EVEX_ILLEGAL_KMASK_REGISTER;
+                // vector instruction using opmask as source or dest
+                if (i->isZeroMasking())
+                    return BX_EVEX_ILLEGAL_ZERO_MASKING_WITH_KMASK_SRC_OR_DEST;
+            }
+#endif
+#if BX_SUPPORT_AMX
+            if (type == BX_TMM_REG) {
+                if (nnn >= 8) return BX_AMX_ILLEGAL_TILE_REGISTER;
+            }
+#endif
+            break;
+        case BX_SRC_RM:
+            if (i->modC0()) {
+#if BX_SUPPORT_EVEX
+                if (type == BX_KMASK_REG) {
+                    rm &= 0x7;
+                    // vector instruction using opmask as source or dest
+                    if (i->isZeroMasking())
+                        return BX_EVEX_ILLEGAL_ZERO_MASKING_WITH_KMASK_SRC_OR_DEST;
+                }
+#endif
+#if BX_SUPPORT_AMX
+                if (type == BX_TMM_REG) {
+                    if (rm >= 8) return BX_AMX_ILLEGAL_TILE_REGISTER;
+                }
+#endif
+                i->setSrcReg(n, rm);
+            }
+            else {
+#if BX_SUPPORT_EVEX
+                mem_src = true;
+#endif
+                i->setSrcReg(n, (type == BX_VMM_REG) ? BX_VECTOR_TMP_REGISTER : BX_TMP_REGISTER);
+            }
+            break;
+        case BX_SRC_VECTOR_RM:
+            if (i->modC0()) {
+                i->setSrcReg(n, rm);
+            }
+            else {
+                i->setSrcReg(n, BX_VECTOR_TMP_REGISTER);
+#if BX_SUPPORT_EVEX
+                mem_src = true;
+                if (n == 0) // zero masking is not allowed for memory destination
+                    if (i->isZeroMasking()) return BX_EVEX_ILLEGAL_ZERO_MASKING_MEMORY_DESTINATION;
+#endif
+            }
+            break;
+        case BX_SRC_VVV:
+            i->setSrcReg(n, vvv);
+            use_vvv = true;
+#if BX_SUPPORT_EVEX
+            if (type == BX_KMASK_REG) {
+                if (vvv >= 8) return BX_EVEX_ILLEGAL_KMASK_REGISTER;
+                // vector instruction using opmask as source or dest
+                if (i->isZeroMasking())
+                    return BX_EVEX_ILLEGAL_ZERO_MASKING_WITH_KMASK_SRC_OR_DEST;
+            }
+#endif
+#if BX_SUPPORT_AMX
+            if (type == BX_TMM_REG) {
+                if (vvv >= 8) return BX_AMX_ILLEGAL_TILE_REGISTER;
+            }
+#endif
+            break;
+        case BX_SRC_VIB:
+            if (is_64) {
+#if BX_SUPPORT_EVEX
+                if (had_evex)
+                    i->setSrcReg(n, ((i->Ib() << 1) & 0x10) | (i->Ib() >> 4));
+                else
+#endif
+                    i->setSrcReg(n, (i->Ib() >> 4));
+            }
+            else {
+                i->setSrcReg(n, (i->Ib() >> 4) & 7);
+            }
+            break;
+        case BX_SRC_VSIB:
+            if (!i->as32L())
+                return BX_VSIB_FORBIDDEN_ASIZE16;
+            if (i->sibIndex() == BX_NIL_REGISTER)
+                return BX_VSIB_ILLEGAL_SIB_INDEX;
+#if BX_SUPPORT_EVEX
+            i->setSibIndex(i->sibIndex() | (vvv & 0x10));
+            // zero masking is not allowed for gather/scatter
+            if (i->isZeroMasking()) return BX_EVEX_ILLEGAL_ZERO_MASKING_VSIB;
+            mem_src = true;
+#endif
+            break;
+        default:
+//注释在logio.h中            BX_FATAL(("assign_srcs: unknown definition %d for src %d", src, n));
+            break;
+        }
+
+#if BX_SUPPORT_EVEX
+        if (had_evex && displ8 && mem_src) {
+            displ8_scale = evex_displ8_compression(i, ia_opcode, src, type, vex_w);
+        }
+#endif
+    }
+
+#if BX_SUPPORT_EVEX
+    if (displ8_scale > 1) {
+        if (i->as32L())
+            i->modRMForm.displ32u *= displ8_scale;
+        else
+            i->modRMForm.displ16u *= displ8_scale;
+    }
+#endif
+
+    if (!use_vvv && vvv != 0) {
+        return BX_ILLEGAL_VEX_XOP_VVV;
+    }
+
+    return BX_DECODE_OK;
+}
+#endif
+
+int decoder_vex32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    int ia_opcode = BX_IA_ERROR;
+
+    // make sure VEX 0xC4 or VEX 0xC5
+    assert((b1 & ~0x1) == 0xc4);
+
+    if (remain == 0)
+        return(-1);
+
+    if ((*iptr & 0xc0) != 0xc0) {
+        return decoder32_modrm(iptr, remain, i, b1, sse_prefix, opcode_table);
+    }
+
+#if BX_SUPPORT_AVX
+    unsigned rm = 0, mod = 0, nnn = 0;
+
+    if (sse_prefix)
+        return(BX_IA_ERROR);
+
+    bool vex_w = 0;
+    unsigned vex_opc_map = 1;
+    unsigned vex = *iptr++;
+    remain--;
+
+    if (b1 == 0xc4) {
+        // decode 3-byte VEX prefix
+        vex_opc_map = vex & 0x1f;
+        if (remain == 0)
+            return(-1);
+        remain--;
+        vex = *iptr++;  // fetch VEX3
+        vex_w = (vex >> 7) & 0x1;
+    }
+
+    int vvv = 15 - ((vex >> 3) & 0xf);
+    unsigned vex_l = (vex >> 2) & 0x1;
+    i->setVL(BX_VL128 + vex_l);
+    i->setVexW(vex_w);
+    sse_prefix = vex & 0x3;
+
+    if (remain == 0)
+        return(-1);
+    remain--;
+
+    unsigned opcode_byte = *iptr++;
+    // there are instructions only from maps 1,2,3 for now in 32-bit mode
+    if (vex_opc_map < 1 || vex_opc_map >= 4)
+        return(ia_opcode);
+    opcode_byte += 256 * vex_opc_map;
+    bool has_modrm = (opcode_byte != 0x177); // if not VZEROUPPER/VZEROALL opcode
+    opcode_byte -= 256;
+
+    if (has_modrm) {
+        // opcode requires modrm byte
+        if (remain == 0)
+            return(-1);
+        remain--;
+        unsigned b2 = *iptr++;
+
+        // Parse mod-nnn-rm and related bytes
+        mod = b2 & 0xc0; // leave unshifted
+        nnn = (b2 >> 3) & 0x7;
+        rm = b2 & 0x7;
+
+        if (mod == 0xc0) { // mod == 11b
+            i->assertModC0();
+        }
+        else {
+//注释暂时不用            iptr = decodeModrm32(iptr, remain, i, mod, nnn, rm);
+            if (!iptr)
+                return(-1);
+        }
+    }
+    else {
+        // Opcode does not require a MODRM byte.
+        // Note that a 2-byte opcode (0F XX) will jump to before
+        // the if() above after fetching the 2nd byte, so this path is
+        // taken in all cases if a modrm byte is NOT required.
+
+        rm = b1 & 0x7;
+        nnn = (b1 >> 3) & 0x7;
+        i->assertModC0();
+    }
+
+    Bit32u decmask = (i->osize() << OS32_OFFSET) |
+        (i->asize() << AS32_OFFSET) |
+        (sse_prefix << SSE_PREFIX_OFFSET) |
+        (i->modC0() ? (1 << MODC0_OFFSET) : 0) |
+        (nnn << NNN_OFFSET) |
+        (rm << RRR_OFFSET) |
+        (vex_w << VEX_W_OFFSET) |
+        (vex_l << VEX_VL_128_256_OFFSET);
+    if (i->modC0() && nnn == rm)
+        decmask |= (1 << SRC_EQ_DST_OFFSET);
+
+    ia_opcode = 0;//注释，这是自己写的
+//注释    ia_opcode = findOpcode(BxOpcodeTableVEX[opcode_byte], decmask);
+
+    bool has_immediate = (opcode_byte >= 0x70 && opcode_byte <= 0x73) || (opcode_byte >= 0xC2 && opcode_byte <= 0xC6) || (opcode_byte >= 0x200);
+    if (has_immediate) {
+        if (remain != 0) {
+            i->modRMForm.Ib[0] = *iptr;
+            remain--;
+        }
+        else {
+            return(-1);
+        }
+    }
+
+    BxDecodeError decode_err = assign_srcs(i, ia_opcode, false, nnn, rm, vvv, vex_w);
+    if (decode_err != BX_DECODE_OK)
+        ia_opcode = BX_IA_ERROR;
+#endif
+
+    return ia_opcode;
+}
+
+int decoder_evex32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    int ia_opcode = BX_IA_ERROR;
+
+    // make sure EVEX 0x62 prefix
+    assert(b1 == 0x62);
+
+    if (remain == 0)
+        return(-1);
+
+    if ((*iptr & 0xc0) != 0xc0) {
+        return decoder32_modrm(iptr, remain, i, b1, sse_prefix, opcode_table);
+    }
+
+#if BX_SUPPORT_EVEX
+    bool displ8 = false;
+
+    if (sse_prefix)
+        return(BX_IA_ERROR);
+
+    Bit32u evex;
+    if (remain > 3) {
+        evex = FetchDWORD(iptr);
+        iptr += 4;
+        remain -= 4;
+    }
+    else {
+        return(-1);
+    }
+
+    // EVEX format: 0x62 P0 P1 P2
+    // -----------
+
+    //    7 6 5 4 3 2 1 0
+    //    ---------------
+    // P0 R X B R'0 m m m
+    // P1 w v v v v u p p ; evex.u was always '1 before avx10.2
+    // P2 z L'L b V'a a a
+
+    // EVEX.mmmm - opcode group
+    // EVEX.pp   - compressed legacy SSE prefix
+    // EVEX.RXB  - RXB to combine with MODRM.reg and MODRM.nnn
+    // EVEX.R'   - combine with EVEX.R and MODRM.reg
+    // EVEX.vvvv - save as VEX.vvvv
+    // EVEX.V'   - combine with EVEX.vvvv or when VSIB present
+    // EVEX.aaa  - embedded opmask register
+    // EVEX.W    - opsize promotion / opcode extension
+    // EVEX.z    - zero masking / merging
+    // EVEX.b    - broadcast / round control / SAE
+    // EVEX.u    - round control / SAE for 256-bit (AVX10.2)
+    // EVEX.LL   - vector length control
+
+    // check for reserved EVEX bits
+    if ((evex & 0x08) != 0)
+        return(ia_opcode);
+    unsigned evex_opc_map = evex & 0x7;
+    if (evex_opc_map == 0 || evex_opc_map == 4 || evex_opc_map == 7)
+        return(ia_opcode);
+    if (evex_opc_map >= 4) evex_opc_map--; // skipped map4 in the table
+
+    sse_prefix = (evex >> 8) & 0x3;
+    int vvv = 15 - ((evex >> 11) & 0xf);
+    if (vvv >= 8)
+        return(ia_opcode);
+
+    unsigned vex_w = (evex >> 15) & 0x1;
+    unsigned opmask = (evex >> 16) & 0x7;
+    i->setOpmask(opmask);
+    unsigned evex_v = ((evex >> 19) & 0x1) ^ 0x1;
+    if (evex_v)
+        return(ia_opcode);
+    unsigned evex_b = (evex >> 20) & 0x1;
+    i->setEvexb(evex_b);
+
+    unsigned evex_vl_rc = (evex >> 21) & 0x3;
+    i->setRC(evex_vl_rc);
+    i->setVL(1 << evex_vl_rc);
+    i->setVexW(vex_w);
+
+    unsigned evex_u = (evex >> 10) & 0x1;
+    i->setEvexU(evex_u);
+
+    unsigned evex_z = (evex >> 23) & 0x1;
+    i->setZeroMasking(evex_z);
+
+    if (evex_z && !opmask)
+        return(ia_opcode);
+
+    unsigned opcode_byte = (evex >> 24);
+    opcode_byte += 256 * (evex_opc_map - 1);
+
+    struct bx_modrm modrm;
+    iptr = parseModrm32(iptr, remain, i, &modrm);
+    if (!iptr)
+        return(-1);
+
+    if (modrm.mod == 0x40) { // mod==01b
+        displ8 = true;
+    }
+
+    if (modrm.mod == 0xc0) {
+        // EVEX.b in reg form implies 512-bit vector length
+        if (i->getEvexb()) i->setVL(BX_VL512);
+
+        // EVEX.u=0 in reg form implies 256-bit vector length
+        if (!i->getEvexU()) i->setVL(BX_VL256);
+    }
+
+    Bit32u vl = i->getVL() - 1; // 0: VL128, 1: VL256, 3: VL512
+    Bit32u decmask = (i->osize() << OS32_OFFSET) |
+        (i->asize() << AS32_OFFSET) |
+        (sse_prefix << SSE_PREFIX_OFFSET) |
+        (i->modC0() ? (1 << MODC0_OFFSET) : 0) |
+        (modrm.nnn << NNN_OFFSET) |
+        (modrm.rm << RRR_OFFSET) |
+        (vex_w << VEX_W_OFFSET) |
+        (vl << VEX_VL_128_256_OFFSET);
+    if (i->modC0() && modrm.nnn == modrm.rm)
+        decmask |= (1 << SRC_EQ_DST_OFFSET);
+    if (!opmask)
+        decmask |= (1 << MASK_K0_OFFSET);
+    ia_opcode = 0;//注释，自己写的
+//注释    ia_opcode = findOpcode(BxOpcodeTableEVEX[opcode_byte], decmask);
+
+    bool has_immediate = (opcode_byte >= 0x70 && opcode_byte <= 0x73) || (opcode_byte >= 0xC2 && opcode_byte <= 0xC6) || (opcode_byte >= 0x200 && opcode_byte < 0x300);
+    if (has_immediate) {
+        if (remain != 0) {
+            i->modRMForm.Ib[0] = *iptr;
+            remain--;
+        }
+        else {
+            return(-1);
+        }
+    }
+
+    BxDecodeError decode_err = assign_srcs(i, ia_opcode, false, modrm.nnn, modrm.rm, vvv, vex_w, true, displ8);
+    if (decode_err != BX_DECODE_OK)
+        ia_opcode = BX_IA_ERROR;
+
+    // EVEX specific #UD conditions
+    if (i->getVL() > BX_VL512) {
+        ia_opcode = BX_IA_ERROR;
+    }
+#endif
+
+    return ia_opcode;
+}
+
+int decoder_xop32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    int ia_opcode = BX_IA_ERROR;
+
+    // make sure XOP 0x8f prefix
+    assert(b1 == 0x8f);
+
+    if (remain == 0)
+        return(-1);
+
+    if ((*iptr & 0xc8) != 0xc8) {
+        // not XOP prefix, decode regular opcode
+        return decoder32_modrm(iptr, remain, i, b1, sse_prefix, opcode_table);
+    }
+
+#if BX_SUPPORT_AVX
+    // 3 byte XOP prefix
+    if (sse_prefix)
+        return(ia_opcode);
+
+    unsigned vex;
+    if (remain > 2) {
+        remain -= 3;
+        vex = *iptr++; // fetch XOP2
+    }
+    else
+        return(-1);
+
+    unsigned xop_opcext = (vex & 0x1f) - 8;
+    if (xop_opcext >= 3)
+        return(ia_opcode);
+
+    vex = *iptr++; // fetch XOP3
+
+    bool vex_w = (vex >> 7) & 0x1;
+    int vvv = 15 - ((vex >> 3) & 0xf);
+    unsigned vex_l = (vex >> 2) & 0x1;
+    i->setVL(BX_VL128 + vex_l);
+    i->setVexW(vex_w);
+    sse_prefix = vex & 0x3;
+    if (sse_prefix)
+        return(ia_opcode);
+
+    unsigned opcode_byte = *iptr++;
+    opcode_byte += 256 * xop_opcext;
+
+    struct bx_modrm modrm;
+    iptr = parseModrm32(iptr, remain, i, &modrm);
+    if (!iptr)
+        return(-1);
+
+    Bit32u decmask = (i->osize() << OS32_OFFSET) |
+        (i->asize() << AS32_OFFSET) |
+        (i->modC0() ? (1 << MODC0_OFFSET) : 0) |
+        (modrm.nnn << NNN_OFFSET) |
+        (modrm.rm << RRR_OFFSET) |
+        (vex_w << VEX_W_OFFSET) |
+        (vex_l << VEX_VL_128_256_OFFSET);
+    if (i->modC0() && modrm.nnn == modrm.rm)
+        decmask |= (1 << SRC_EQ_DST_OFFSET);
+
+    ia_opcode = 0;//注释，自己写的
+//注释    ia_opcode = findOpcode(BxOpcodeTableXOP[opcode_byte], decmask);
+#if 0 //注释暂时用不上
+    if (fetchImmediate(iptr, remain, i, ia_opcode, false) < 0)
+        return (-1);
+#endif
+    BxDecodeError decode_err = assign_srcs(i, ia_opcode, false, modrm.nnn, modrm.rm, vvv, vex_w);
+    if (decode_err != BX_DECODE_OK)
+        ia_opcode = BX_IA_ERROR;
+#endif
+
+    return ia_opcode;
+}
+
+int decoder32_fp_escape(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+#if BX_SUPPORT_FPU == 0
+    return BX_IA_FPUESC;
+#else
+    int ia_opcode = BX_IA_ERROR;
+
+    assert(b1 >= 0xd8 && b1 <= 0xdf);
+
+    struct bx_modrm modrm;
+    iptr = parseModrm32(iptr, remain, i, &modrm);
+    if (!iptr)
+        return(-1);
+
+    i->setFoo((modrm.modrm | (b1 << 8)) & 0x7ff); /* for x87 */
+
+    const Bit16u* x87_opmap[8] = {
+        /* D8 */ BxOpcodeInfo_FloatingPointD8,
+        /* D9 */ BxOpcodeInfo_FloatingPointD9,
+        /* DA */ BxOpcodeInfo_FloatingPointDA,
+        /* DB */ BxOpcodeInfo_FloatingPointDB,
+        /* DC */ BxOpcodeInfo_FloatingPointDC,
+        /* DD */ BxOpcodeInfo_FloatingPointDD,
+        /* DE */ BxOpcodeInfo_FloatingPointDE,
+        /* DF */ BxOpcodeInfo_FloatingPointDF
+    };
+
+    Bit16u* opcodes = (Bit16u*)x87_opmap[b1 - 0xd8];
+    if (modrm.mod != 0xc0)
+        ia_opcode = opcodes[modrm.nnn];
+    else
+        ia_opcode = opcodes[(modrm.modrm & 0x3f) + 8];
+
+    assign_srcs(i, ia_opcode, modrm.nnn, modrm.rm);
+
+    return ia_opcode;
+#endif
+}
+
+int decoder32_modrm(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    // opcode requires modrm byte
+    struct bx_modrm modrm;
+    iptr = parseModrm32(iptr, remain, i, &modrm);
+    if (!iptr)
+        return(-1);
+
+    Bit32u decmask = (i->osize() << OS32_OFFSET) |
+        (i->asize() << AS32_OFFSET) |
+        (sse_prefix << SSE_PREFIX_OFFSET) |
+        (i->modC0() ? (1 << MODC0_OFFSET) : 0) |
+        (modrm.nnn << NNN_OFFSET) |
+        (modrm.rm << RRR_OFFSET);
+
+    if (i->modC0() && modrm.nnn == modrm.rm)
+        decmask |= (1 << SRC_EQ_DST_OFFSET);
+
+    Bit16u ia_opcode = findOpcode((Bit64u*)opcode_table, decmask);
+#if 0 //注释暂时用不上
+    if (fetchImmediate(iptr, remain, i, ia_opcode, false) < 0)
+        return (-1);
+#endif
+    assign_srcs(i, ia_opcode, modrm.nnn, modrm.rm);
+
+    return ia_opcode;
+}
+
+int decoder32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    unsigned rm = b1 & 0x7;
+    unsigned nnn = (b1 >> 3) & 0x7;
+    i->assertModC0();
+
+    Bit32u decmask = (i->osize() << OS32_OFFSET) |
+        (i->asize() << AS32_OFFSET) |
+        (sse_prefix << SSE_PREFIX_OFFSET) |
+        (1 << MODC0_OFFSET);
+    if (nnn == rm)
+        decmask |= (1 << SRC_EQ_DST_OFFSET);
+
+    Bit16u ia_opcode = findOpcode((Bit64u*)opcode_table, decmask);
+#if 0 //注释暂时用不上
+    if (fetchImmediate(iptr, remain, i, ia_opcode, false) < 0)
+        return (-1);
+#endif
+    assign_srcs(i, ia_opcode, nnn, rm);
+
+    return ia_opcode;
+}
+
+int decoder_creg32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    // MOVs with CRx and DRx always use register ops and ignore the mod field.
+    assert((b1 & ~7) == 0x120);
+
+    // opcode requires modrm byte
+    if (remain == 0)
+        return(-1);
+    remain--;
+    unsigned b2 = *iptr++; // fetch modrm byte
+
+    // Parse mod-nnn-rm and related bytes
+    unsigned nnn = (b2 >> 3) & 0x7;
+    unsigned rm = b2 & 0x7;
+
+    i->assertModC0();
+
+    Bit32u decmask = (i->osize() << OS32_OFFSET) |
+        (i->asize() << AS32_OFFSET) |
+        (sse_prefix << SSE_PREFIX_OFFSET) |
+        (i->modC0() ? (1 << MODC0_OFFSET) : 0) |
+        (nnn << NNN_OFFSET) |
+        (rm << RRR_OFFSET);
+
+    Bit16u ia_opcode = findOpcode((Bit64u*)opcode_table, decmask);
+
+    assign_srcs(i, ia_opcode, nnn, rm);
+
+    return ia_opcode;
+}
+
+int decoder32_3dnow(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    Bit16u ia_opcode = BX_IA_ERROR;
+
+#if BX_SUPPORT_3DNOW
+    // opcode requires modrm byte
+    struct bx_modrm modrm;
+    iptr = parseModrm32(iptr, remain, i, &modrm);
+    if (!iptr)
+        return(-1);
+
+    if (remain != 0) {
+        i->modRMForm.Ib[0] = *iptr;
+        remain--;
+    }
+    else {
+        return(-1);
+    }
+
+    ia_opcode = Bx3DNowOpcode[i->modRMForm.Ib[0]];
+
+    assign_srcs(i, ia_opcode, modrm.nnn, modrm.rm);
+#endif
+
+    return ia_opcode;
+}
+
+int decoder32_nop(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    assert(b1 == 0x90);
+
+    i->assertModC0();
+
+    if (sse_prefix == SSE_PREFIX_F3)
+        return BX_IA_PAUSE;
+    else
+        return BX_IA_NOP;
+}
+
+int decoder_simple32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    i->assertModC0();
+
+    const Bit64u* op = (const Bit64u*)opcode_table;
+
+    // no immediate expected, no sources expected, take first opcode
+    // check attributes ?
+    Bit16u ia_opcode = Bit16u(*op >> 48) & 0x7FFF; // upper bit indicates that parsing is done and doesn't belong to opcode
+    return ia_opcode;
+}
+
+int decoder_ud32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table)
+{
+    return BX_IA_ERROR;
+}
+
+Bit16u findOpcode(const Bit64u* opMap, Bit32u decmask)
+{
+    Bit16u ia_opcode = BX_IA_ERROR;
+    Bit64u op;
+
+    do {
+        op = *opMap++;
+        Bit32u ignmsk = Bit32u(op) & 0xFFFFFF;
+        Bit32u opmsk = Bit32u(op >> 24);
+        if ((opmsk & ignmsk) == (decmask & ignmsk)) {
+            ia_opcode = Bit16u(op >> 48) & 0x7FFF; // upper bit indicates that parsing is done and doesn't belong to opcode
+            break;
+        }
+    } while (Bit64s(op) > 0);
+
+    return ia_opcode;
+}
+
 int fetchDecode32(const Bit8u* iptr, bool is_32, bxInstruction_c* i, unsigned remainingInPage)
 {
     if (remainingInPage > 15) remainingInPage = 15;
@@ -671,11 +1569,11 @@ fetch_b1:
             return(-1);
         Bit8u opcode = *iptr++;
         if (b1 == 0x138) {
-            opcode_table = BxOpcodeTable0F38[opcode];
+//注释            opcode_table = BxOpcodeTable0F38[opcode];
             b1 = 0x200 | opcode;
         }
         else if (b1 == 0x13a) {
-            opcode_table = BxOpcodeTable0F3A[opcode];
+//注释            opcode_table = BxOpcodeTable0F3A[opcode];
             b1 = 0x300 | opcode;
         }
         remain--;
@@ -751,20 +1649,22 @@ int BX_CPU_C::assignHandler(bxInstruction_c* i, Bit32u fetchModeMask)
         i->handlers.execute2 = NULL;
     }
 
-    BX_ASSERT(i->execute1);
+//注释在logio.h中    BX_ASSERT(i->execute1);
 
     Bit32u op_flags = BxOpcodesTable[ia_opcode].opflags;
 
 #if BX_SUPPORT_EVEX
     if ((op_flags & BX_PREPARE_EVEX) != 0) {
-        bool allow512 = BX_CPU_THIS_PTR cpuid->support_avx10_512();
+//注释，因为cpuid在wucpu中被注释了        bool allow512 = BX_CPU_THIS_PTR cpuid->support_avx10_512();
 #if BX_SUPPORT_VMX
         if (BX_CPU_THIS_PTR in_vmx_guest && BX_CPU_THIS_PTR vmcs.vmexec_ctrls3.EMULATE_AVX10_VL256()) allow512 = false;
 #endif
+#if 0 //注释，因为allow512 在上面被注释了
         if (!allow512 && i->getVL() == BX_VL512 && (op_flags & BX_EVEX_VL_IGNORE) == 0) {
     //debug        BX_DEBUG(("%s: VL512 is not supported for this processor", i->getIaOpcodeNameShort()));
             i->execute1 = &BX_CPU_C::BxError;
         }
+#endif
 
         if (i->getEvexb()) {
             if (!i->modC0()) {
@@ -782,10 +1682,12 @@ int BX_CPU_C::assignHandler(bxInstruction_c* i, Bit32u fetchModeMask)
         }
 
         if (!i->getEvexU()) {
+#if 0 //注释
             if (!BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_AVX10_2)) {
     //debug            BX_DEBUG(("%s: EVEX.U must be '1 without AVX10.2", i->getIaOpcodeNameShort()));
                 i->execute1 = &BX_CPU_C::BxError;
             }
+#endif
         }
     }
 #endif
@@ -855,12 +1757,12 @@ void BX_CPU_C::init_FetchDecodeTables(void)
 #undef  bx_define_opcode
 
 #if BX_CPU_LEVEL > 3
-    if (!BX_CPU_THIS_PTR ia_extensions_bitmask[0])
-        BX_PANIC(("init_FetchDecodeTables: CPU features bitmask is empty !"));
+    if (!BX_CPU_THIS_PTR ia_extensions_bitmask[0]);
+//注释        BX_PANIC(("init_FetchDecodeTables: CPU features bitmask is empty !"));
 #endif
 
-    if (BX_IA_LAST > 0xfff)
-        BX_PANIC(("init_FetchDecodeTables: too many opcodes defined !"));
+    if (BX_IA_LAST > 0xfff);
+        //注释        BX_PANIC(("init_FetchDecodeTables: too many opcodes defined !"));
 
     for (unsigned n = 0; n < BX_IA_LAST; n++) {
         switch (n) {
@@ -902,7 +1804,7 @@ void BX_CPU_C::init_FetchDecodeTables(void)
             case BX_ISA_AVX512_FP16:
                 // It is possible that AVX512 is not supported on this processor but AVX10 is (for example AVX10_VL256 only)
                 // AVX10_1 includes all above AVX512 extensions
-                if (BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_AVX10_1)) continue;
+//注释                if (BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_AVX10_1)) continue;
 
             default: break;
             }
@@ -931,6 +1833,7 @@ void BX_CPU_C::init_FetchDecodeTables(void)
     }
 
     // handle lock MOV CR0 AMD extension
+#if 0 //注释
     if (BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_ALT_MOV_CR8)) {
         BxOpcodesTable[BX_IA_MOV_CR0Rd].opflags |= BX_LOCKABLE;
         BxOpcodesTable[BX_IA_MOV_RdCR0].opflags |= BX_LOCKABLE;
@@ -939,6 +1842,7 @@ void BX_CPU_C::init_FetchDecodeTables(void)
         BxOpcodesTable[BX_IA_MOV_RqCR0].opflags |= BX_LOCKABLE;
 #endif
     }
+#endif
 
 #if BX_SUPPORT_EVEX
     // EVEX extensions for SM4 require AVX10_2

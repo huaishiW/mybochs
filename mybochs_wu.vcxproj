@@ -123,7 +123,10 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="bf16_arith.cpp" />
     <ClCompile Include="fetchdecode32.cpp" />
+    <ClCompile Include="fetchdecode_opmap_avx.cpp" />
+    <ClCompile Include="fetchdecode_opmap_xop.cpp" />
     <ClCompile Include="icache.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="pc_system.cpp" />
@@ -134,11 +137,14 @@
     <ClInclude Include="bochs.h" />
     <ClInclude Include="bswap.h" />
     <ClInclude Include="config.h" />
+    <ClInclude Include="cpuid.h" />
     <ClInclude Include="cpustats.h" />
     <ClInclude Include="decoder.h" />
     <ClInclude Include="descriptor.h" />
     <ClInclude Include="features.h" />
     <ClInclude Include="fetchdecode.h" />
+    <ClInclude Include="fetchdecode_opmap.h" />
+    <ClInclude Include="fetchdecode_x87.h" />
     <ClInclude Include="ia_opcodes.h" />
     <ClInclude Include="icache.h" />
     <ClInclude Include="instr.h" />

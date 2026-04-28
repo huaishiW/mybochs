@@ -30,6 +30,15 @@
     <ClCompile Include="fetchdecode32.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="fetchdecode_opmap_xop.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="bf16_arith.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="fetchdecode_opmap_avx.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="wucpu.h">
@@ -114,6 +123,15 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="softfloat-extra.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="fetchdecode_opmap.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="cpuid.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="fetchdecode_x87.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

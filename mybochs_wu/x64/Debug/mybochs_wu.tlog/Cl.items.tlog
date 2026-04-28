@@ -1,3 +1,7 @@
+D:\mybochs_wu\bf16_arith.cpp;D:\mybochs_wu\mybochs_wu\x64\Debug\bf16_arith.obj
+D:\mybochs_wu\fetchdecode32.cpp;D:\mybochs_wu\mybochs_wu\x64\Debug\fetchdecode32.obj
+D:\mybochs_wu\fetchdecode_opmap_avx.cpp;D:\mybochs_wu\mybochs_wu\x64\Debug\fetchdecode_opmap_avx.obj
+D:\mybochs_wu\fetchdecode_opmap_xop.cpp;D:\mybochs_wu\mybochs_wu\x64\Debug\fetchdecode_opmap_xop.obj
 D:\mybochs_wu\icache.cpp;D:\mybochs_wu\mybochs_wu\x64\Debug\icache.obj
 D:\mybochs_wu\main.cpp;D:\mybochs_wu\mybochs_wu\x64\Debug\main.obj
 D:\mybochs_wu\pc_system.cpp;D:\mybochs_wu\mybochs_wu\x64\Debug\pc_system.obj

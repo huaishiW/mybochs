@@ -4,6 +4,10 @@
 #include "pc_system.h"
 #include "cpustats.h"
 
+void qwq() {
+    printf("qwq");
+}
+
 //cpu.cc 33
 #if BX_SUPPORT_HANDLERS_CHAINING_SPEEDUPS
 

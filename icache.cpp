@@ -67,15 +67,17 @@ bxICacheEntry_c* BX_CPU_C::serveICacheMiss(Bit32u eipBiased, bx_phy_address pAdd
             // Add the instruction to trace cache
             entry->pAddr = ~entry->pAddr;
             entry->traceMask = 0x80000000; /* last line in page */
-            pageWriteStampTable.markICacheMask(entry->pAddr, entry->traceMask);
-            pageWriteStampTable.markICacheMask(BX_CPU_THIS_PTR pAddrFetchPage, 0x1);
+//注释            pageWriteStampTable.markICacheMask(entry->pAddr, entry->traceMask);
+//注释            pageWriteStampTable.markICacheMask(BX_CPU_THIS_PTR pAddrFetchPage, 0x1);
 
+#if 0 //注释，因为其中的bx_dbg
             if (!bx_dbg.debugger_active) {
 #if BX_SUPPORT_HANDLERS_CHAINING_SPEEDUPS
                 entry->tlen++; /* Add the inserted end of trace opcode */
                 genDummyICacheEntry(++i);
 #endif
             }
+#endif
 
             BX_CPU_THIS_PTR iCache.commit_page_split_trace(BX_CPU_THIS_PTR pAddrFetchPage, entry);
             return entry;
@@ -104,7 +106,7 @@ bxICacheEntry_c* BX_CPU_C::serveICacheMiss(Bit32u eipBiased, bx_phy_address pAdd
         pAddr += iLen;
         pageOffset += iLen;
         fetchPtr += iLen;
-
+#if 0 //注释，因为其中的bx_dbg
         // try to find a trace starting from current pAddr and merge
         if (!bx_dbg.debugger_active) {
             if (remainingInPage >= 15) { // avoid merging with page split trace
@@ -116,6 +118,7 @@ bxICacheEntry_c* BX_CPU_C::serveICacheMiss(Bit32u eipBiased, bx_phy_address pAdd
                 }
             }
         }
+#endif
     }
 #endif
     entry->traceMask |= traceMask;
@@ -132,4 +135,72 @@ bxICacheEntry_c* BX_CPU_C::serveICacheMiss(Bit32u eipBiased, bx_phy_address pAdd
     BX_CPU_THIS_PTR iCache.commit_trace(entry->tlen);
 
     return entry;
+}
+
+void BX_CPU_C::boundaryFetch(const Bit8u* fetchPtr, unsigned remainingInPage, bxInstruction_c* i)
+{
+    unsigned j, k;
+    Bit8u fetchBuffer[32];
+    int ret;
+
+    if (remainingInPage >= 15) {
+//注释在logio.h中        BX_ERROR(("boundaryFetch #GP(0): too many instruction prefixes"));
+//注释        exception(BX_GP_EXCEPTION, 0);
+    }
+
+    // Read all leftover bytes in current page up to boundary.
+    for (j = 0; j < remainingInPage; j++) {
+        fetchBuffer[j] = *fetchPtr++;
+    }
+
+    // The 2nd chunk of the instruction is on the next page.
+    // Set RIP to the 0th byte of the 2nd page, and force a
+    // prefetch so direct access of that physical page is possible, and
+    // all the associated info is updated.
+    RIP += remainingInPage;
+//注释    prefetch();
+
+    unsigned fetchBufferLimit = 15;
+    if (BX_CPU_THIS_PTR eipPageWindowSize < 15) {
+//注释在logio.h中        BX_DEBUG(("boundaryFetch: small window size after prefetch=%d bytes, remainingInPage=%d bytes", BX_CPU_THIS_PTR eipPageWindowSize, remainingInPage));
+        fetchBufferLimit = BX_CPU_THIS_PTR eipPageWindowSize;
+    }
+
+    // We can fetch straight from the 0th byte, which is eipFetchPtr;
+    fetchPtr = BX_CPU_THIS_PTR eipFetchPtr;
+
+    // read leftover bytes in next page
+    for (k = 0; k < fetchBufferLimit; k++, j++) {
+        fetchBuffer[j] = *fetchPtr++;
+    }
+
+#if BX_SUPPORT_X86_64
+    if (BX_CPU_THIS_PTR cpu_mode == BX_MODE_LONG_64);
+//注释，现在用不到        ret = fetchDecode64(fetchBuffer, i, remainingInPage + fetchBufferLimit);
+    else
+#endif
+        ret = fetchDecode32(fetchBuffer, BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].cache.u.segment.d_b, i, remainingInPage + fetchBufferLimit);
+
+    if (ret < 0) {
+//注释在logio.h中        BX_INFO(("boundaryFetch #GP(0): failed to complete instruction decoding"));
+//注释        exception(BX_GP_EXCEPTION, 0);
+    }
+
+    ret = assignHandler(i, BX_CPU_THIS_PTR fetchModeMask);
+
+    // Restore EIP since we fudged it to start at the 2nd page boundary.
+    RIP = BX_CPU_THIS_PTR prev_rip;
+
+    // Since we cross an instruction boundary, note that we need a prefetch()
+    // again on the next instruction.  Perhaps we can optimize this to
+    // eliminate the extra prefetch() since we do it above, but have to
+    // think about repeated instructions, etc.
+    // invalidate_prefetch_q();
+
+#ifdef BX_INSTR_STORE_OPCODE_BYTES
+    i->set_opcode_bytes(fetchBuffer);
+#endif
+
+    BX_INSTR_OPCODE(BX_CPU_ID, i, fetchBuffer, i->ilen(),
+        BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].cache.u.segment.d_b, long64_mode());
 }
