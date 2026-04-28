@@ -1,0 +1,991 @@
+#include "bochs.h"
+#include "wucpu.h"
+
+#include "decoder.h"
+#include "instr.h"
+
+#include "fetchdecode.h"
+
+typedef int (*BxFetchDecode32Ptr)(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned b1, unsigned sse_prefix, const void* opcode_table);
+
+struct BxOpcodeDecodeDescriptor32 {
+    BxFetchDecode32Ptr decode_method;
+    const void* opcode_table;
+};
+
+#include "simd_int.h"
+#include "softfloat.h"
+#include "simd_pfp.h"
+#include "simd_compare.h"
+#include "simd_vnni.h"
+#include "simd_bf16.h"
+
+
+// table of all Bochs opcodes
+bxIAOpcodeTable BxOpcodesTable[] = {
+#ifndef BX_STANDALONE_DECODER
+#define bx_define_opcode(a, b, c, d, e, f, s1, s2, s3, s4, g) { d, e, { s1, s2, s3, s4 }, g },
+#else
+#define bx_define_opcode(a, b, c, d, e, f, s1, s2, s3, s4, g) {       { s1, s2, s3, s4 }, g },
+#endif
+#include "ia_opcodes.def"
+};
+#undef  bx_define_opcode
+
+// Some info on the opcodes at {0F A6} and {0F A7}
+//
+// On 386 steps A0-B0:
+//   {OF A6} = XBTS
+//   {OF A7} = IBTS
+// On 486 steps A0-B0:
+//   {OF A6} = CMPXCHG 8
+//   {OF A7} = CMPXCHG 16|32
+//
+// On 486 >= B steps, and further processors, the
+// CMPXCHG instructions were moved to opcodes:
+//   {OF B0} = CMPXCHG 8
+//   {OF B1} = CMPXCHG 16|32
+
+static BxOpcodeDecodeDescriptor32 decode32_descriptor[] =
+{
+    /*    00 */ { &decoder32_modrm, BxOpcodeTable00 },
+    /*    01 */ { &decoder32_modrm, BxOpcodeTable01 },
+    /*    02 */ { &decoder32_modrm, BxOpcodeTable02 },
+    /*    03 */ { &decoder32_modrm, BxOpcodeTable03 },
+    /*    04 */ { &decoder32, BxOpcodeTable04 },
+    /*    05 */ { &decoder32, BxOpcodeTable05 },
+    /*    06 */ { &decoder32, BxOpcodeTable06 },
+    /*    07 */ { &decoder32, BxOpcodeTable07 },
+    /*    08 */ { &decoder32_modrm, BxOpcodeTable08 },
+    /*    09 */ { &decoder32_modrm, BxOpcodeTable09 },
+    /*    0A */ { &decoder32_modrm, BxOpcodeTable0A },
+    /*    0B */ { &decoder32_modrm, BxOpcodeTable0B },
+    /*    0C */ { &decoder32, BxOpcodeTable0C },
+    /*    0D */ { &decoder32, BxOpcodeTable0D },
+    /*    0E */ { &decoder32, BxOpcodeTable0E },
+    /*    0F */ { &decoder_ud32, NULL },           // 2-byte escape
+    /*    10 */ { &decoder32_modrm, BxOpcodeTable10 },
+    /*    11 */ { &decoder32_modrm, BxOpcodeTable11 },
+    /*    12 */ { &decoder32_modrm, BxOpcodeTable12 },
+    /*    13 */ { &decoder32_modrm, BxOpcodeTable13 },
+    /*    14 */ { &decoder32, BxOpcodeTable14 },
+    /*    15 */ { &decoder32, BxOpcodeTable15 },
+    /*    16 */ { &decoder32, BxOpcodeTable16 },
+    /*    17 */ { &decoder32, BxOpcodeTable17 },
+    /*    18 */ { &decoder32_modrm, BxOpcodeTable18 },
+    /*    19 */ { &decoder32_modrm, BxOpcodeTable19 },
+    /*    1A */ { &decoder32_modrm, BxOpcodeTable1A },
+    /*    1B */ { &decoder32_modrm, BxOpcodeTable1B },
+    /*    1C */ { &decoder32, BxOpcodeTable1C },
+    /*    1D */ { &decoder32, BxOpcodeTable1D },
+    /*    1E */ { &decoder32, BxOpcodeTable1E },
+    /*    1F */ { &decoder32, BxOpcodeTable1F },
+    /*    20 */ { &decoder32_modrm, BxOpcodeTable20 },
+    /*    21 */ { &decoder32_modrm, BxOpcodeTable21 },
+    /*    22 */ { &decoder32_modrm, BxOpcodeTable22 },
+    /*    23 */ { &decoder32_modrm, BxOpcodeTable23 },
+    /*    24 */ { &decoder32, BxOpcodeTable24 },
+    /*    25 */ { &decoder32, BxOpcodeTable25 },
+    /*    26 */ { &decoder_ud32, NULL },           // ES:
+    /*    27 */ { &decoder_simple32, BxOpcodeTable27 },
+    /*    28 */ { &decoder32_modrm, BxOpcodeTable28 },
+    /*    29 */ { &decoder32_modrm, BxOpcodeTable29 },
+    /*    2A */ { &decoder32_modrm, BxOpcodeTable2A },
+    /*    2B */ { &decoder32_modrm, BxOpcodeTable2B },
+    /*    2C */ { &decoder32, BxOpcodeTable2C },
+    /*    2D */ { &decoder32, BxOpcodeTable2D },
+    /*    2E */ { &decoder_ud32, NULL },           // CS:
+    /*    2F */ { &decoder_simple32, BxOpcodeTable2F },
+    /*    30 */ { &decoder32_modrm, BxOpcodeTable30 },
+    /*    31 */ { &decoder32_modrm, BxOpcodeTable31 },
+    /*    32 */ { &decoder32_modrm, BxOpcodeTable32 },
+    /*    33 */ { &decoder32_modrm, BxOpcodeTable33 },
+    /*    34 */ { &decoder32, BxOpcodeTable34 },
+    /*    35 */ { &decoder32, BxOpcodeTable35 },
+    /*    36 */ { &decoder_ud32, NULL },           // SS:
+    /*    37 */ { &decoder_simple32, BxOpcodeTable37 },
+    /*    38 */ { &decoder32_modrm, BxOpcodeTable38 },
+    /*    39 */ { &decoder32_modrm, BxOpcodeTable39 },
+    /*    3A */ { &decoder32_modrm, BxOpcodeTable3A },
+    /*    3B */ { &decoder32_modrm, BxOpcodeTable3B },
+    /*    3C */ { &decoder32, BxOpcodeTable3C },
+    /*    3D */ { &decoder32, BxOpcodeTable3D },
+    /*    3E */ { &decoder_ud32, NULL },           // DS:
+    /*    3F */ { &decoder_simple32, BxOpcodeTable3F },
+    /*    40 */ { &decoder32, BxOpcodeTable40x47 },
+    /*    41 */ { &decoder32, BxOpcodeTable40x47 },
+    /*    42 */ { &decoder32, BxOpcodeTable40x47 },
+    /*    43 */ { &decoder32, BxOpcodeTable40x47 },
+    /*    44 */ { &decoder32, BxOpcodeTable40x47 },
+    /*    45 */ { &decoder32, BxOpcodeTable40x47 },
+    /*    46 */ { &decoder32, BxOpcodeTable40x47 },
+    /*    47 */ { &decoder32, BxOpcodeTable40x47 },
+    /*    48 */ { &decoder32, BxOpcodeTable48x4F },
+    /*    49 */ { &decoder32, BxOpcodeTable48x4F },
+    /*    4A */ { &decoder32, BxOpcodeTable48x4F },
+    /*    4B */ { &decoder32, BxOpcodeTable48x4F },
+    /*    4C */ { &decoder32, BxOpcodeTable48x4F },
+    /*    4D */ { &decoder32, BxOpcodeTable48x4F },
+    /*    4E */ { &decoder32, BxOpcodeTable48x4F },
+    /*    4F */ { &decoder32, BxOpcodeTable48x4F },
+    /*    50 */ { &decoder32, BxOpcodeTable50x57 },
+    /*    51 */ { &decoder32, BxOpcodeTable50x57 },
+    /*    52 */ { &decoder32, BxOpcodeTable50x57 },
+    /*    53 */ { &decoder32, BxOpcodeTable50x57 },
+    /*    54 */ { &decoder32, BxOpcodeTable50x57 },
+    /*    55 */ { &decoder32, BxOpcodeTable50x57 },
+    /*    56 */ { &decoder32, BxOpcodeTable50x57 },
+    /*    57 */ { &decoder32, BxOpcodeTable50x57 },
+    /*    58 */ { &decoder32, BxOpcodeTable58x5F },
+    /*    59 */ { &decoder32, BxOpcodeTable58x5F },
+    /*    5A */ { &decoder32, BxOpcodeTable58x5F },
+    /*    5B */ { &decoder32, BxOpcodeTable58x5F },
+    /*    5C */ { &decoder32, BxOpcodeTable58x5F },
+    /*    5D */ { &decoder32, BxOpcodeTable58x5F },
+    /*    5E */ { &decoder32, BxOpcodeTable58x5F },
+    /*    5F */ { &decoder32, BxOpcodeTable58x5F },
+    /*    60 */ { &decoder32, BxOpcodeTable60 },
+    /*    61 */ { &decoder32, BxOpcodeTable61 },
+    /*    62 */ { &decoder_evex32, BxOpcodeTable62 },     // EVEX prefix
+    /*    63 */ { &decoder32_modrm, BxOpcodeTable63_32 },
+    /*    64 */ { &decoder_ud32, NULL },                     // FS:
+    /*    65 */ { &decoder_ud32, NULL },                     // GS:
+    /*    66 */ { &decoder_ud32, NULL },                     // OSIZE:
+    /*    67 */ { &decoder_ud32, NULL },                     // ASIZE:
+    /*    68 */ { &decoder32, BxOpcodeTable68 },
+    /*    69 */ { &decoder32_modrm, BxOpcodeTable69 },
+    /*    6A */ { &decoder32, BxOpcodeTable6A },
+    /*    6B */ { &decoder32_modrm, BxOpcodeTable6B },
+    /*    6C */ { &decoder32, BxOpcodeTable6C },
+    /*    6D */ { &decoder32, BxOpcodeTable6D },
+    /*    6E */ { &decoder32, BxOpcodeTable6E },
+    /*    6F */ { &decoder32, BxOpcodeTable6F },
+    /*    70 */ { &decoder32, BxOpcodeTable70_32 },
+    /*    71 */ { &decoder32, BxOpcodeTable71_32 },
+    /*    72 */ { &decoder32, BxOpcodeTable72_32 },
+    /*    73 */ { &decoder32, BxOpcodeTable73_32 },
+    /*    74 */ { &decoder32, BxOpcodeTable74_32 },
+    /*    75 */ { &decoder32, BxOpcodeTable75_32 },
+    /*    76 */ { &decoder32, BxOpcodeTable76_32 },
+    /*    77 */ { &decoder32, BxOpcodeTable77_32 },
+    /*    78 */ { &decoder32, BxOpcodeTable78_32 },
+    /*    79 */ { &decoder32, BxOpcodeTable79_32 },
+    /*    7A */ { &decoder32, BxOpcodeTable7A_32 },
+    /*    7B */ { &decoder32, BxOpcodeTable7B_32 },
+    /*    7C */ { &decoder32, BxOpcodeTable7C_32 },
+    /*    7D */ { &decoder32, BxOpcodeTable7D_32 },
+    /*    7E */ { &decoder32, BxOpcodeTable7E_32 },
+    /*    7F */ { &decoder32, BxOpcodeTable7F_32 },
+    /*    80 */ { &decoder32_modrm, BxOpcodeTable80 },
+    /*    81 */ { &decoder32_modrm, BxOpcodeTable81 },
+    /*    82 */ { &decoder32_modrm, BxOpcodeTable80 },  // opcode 0x82 is copy of the 0x80
+    /*    83 */ { &decoder32_modrm, BxOpcodeTable83 },
+    /*    84 */ { &decoder32_modrm, BxOpcodeTable84 },
+    /*    85 */ { &decoder32_modrm, BxOpcodeTable85 },
+    /*    86 */ { &decoder32_modrm, BxOpcodeTable86 },
+    /*    87 */ { &decoder32_modrm, BxOpcodeTable87 },
+    /*    88 */ { &decoder32_modrm, BxOpcodeTable88 },
+    /*    89 */ { &decoder32_modrm, BxOpcodeTable89 },
+    /*    8A */ { &decoder32_modrm, BxOpcodeTable8A },
+    /*    8B */ { &decoder32_modrm, BxOpcodeTable8B },
+    /*    8C */ { &decoder32_modrm, BxOpcodeTable8C },
+    /*    8D */ { &decoder32_modrm, BxOpcodeTable8D },
+    /*    8E */ { &decoder32_modrm, BxOpcodeTable8E },
+    /*    8F */ { &decoder_xop32, BxOpcodeTable8F },      // XOP prefix
+    /*    90 */ { &decoder32_nop, NULL },
+    /*    91 */ { &decoder32, BxOpcodeTable90x97 },
+    /*    92 */ { &decoder32, BxOpcodeTable90x97 },
+    /*    93 */ { &decoder32, BxOpcodeTable90x97 },
+    /*    94 */ { &decoder32, BxOpcodeTable90x97 },
+    /*    95 */ { &decoder32, BxOpcodeTable90x97 },
+    /*    96 */ { &decoder32, BxOpcodeTable90x97 },
+    /*    97 */ { &decoder32, BxOpcodeTable90x97 },
+    /*    98 */ { &decoder32, BxOpcodeTable98 },
+    /*    99 */ { &decoder32, BxOpcodeTable99 },
+    /*    9A */ { &decoder32, BxOpcodeTable9A },
+    /*    9B */ { &decoder_simple32, BxOpcodeTable9B },
+    /*    9C */ { &decoder32, BxOpcodeTable9C },
+    /*    9D */ { &decoder32, BxOpcodeTable9D },
+    /*    9E */ { &decoder_simple32, BxOpcodeTable9E_32 },
+    /*    9F */ { &decoder_simple32, BxOpcodeTable9F_32 },
+    /*    A0 */ { &decoder32, BxOpcodeTableA0_32 },
+    /*    A1 */ { &decoder32, BxOpcodeTableA1_32 },
+    /*    A2 */ { &decoder32, BxOpcodeTableA2_32 },
+    /*    A3 */ { &decoder32, BxOpcodeTableA3_32 },
+    /*    A4 */ { &decoder32, BxOpcodeTableA4 },
+    /*    A5 */ { &decoder32, BxOpcodeTableA5 },
+    /*    A6 */ { &decoder32, BxOpcodeTableA6 },
+    /*    A7 */ { &decoder32, BxOpcodeTableA7 },
+    /*    A8 */ { &decoder32, BxOpcodeTableA8 },
+    /*    A9 */ { &decoder32, BxOpcodeTableA9 },
+    /*    AA */ { &decoder32, BxOpcodeTableAA },
+    /*    AB */ { &decoder32, BxOpcodeTableAB },
+    /*    AC */ { &decoder32, BxOpcodeTableAC },
+    /*    AD */ { &decoder32, BxOpcodeTableAD },
+    /*    AE */ { &decoder32, BxOpcodeTableAE },
+    /*    AF */ { &decoder32, BxOpcodeTableAF },
+    /*    B0 */ { &decoder32, BxOpcodeTableB0xB7 },
+    /*    B1 */ { &decoder32, BxOpcodeTableB0xB7 },
+    /*    B2 */ { &decoder32, BxOpcodeTableB0xB7 },
+    /*    B3 */ { &decoder32, BxOpcodeTableB0xB7 },
+    /*    B4 */ { &decoder32, BxOpcodeTableB0xB7 },
+    /*    B5 */ { &decoder32, BxOpcodeTableB0xB7 },
+    /*    B6 */ { &decoder32, BxOpcodeTableB0xB7 },
+    /*    B7 */ { &decoder32, BxOpcodeTableB0xB7 },
+    /*    B8 */ { &decoder32, BxOpcodeTableB8xBF },
+    /*    B9 */ { &decoder32, BxOpcodeTableB8xBF },
+    /*    BA */ { &decoder32, BxOpcodeTableB8xBF },
+    /*    BB */ { &decoder32, BxOpcodeTableB8xBF },
+    /*    BC */ { &decoder32, BxOpcodeTableB8xBF },
+    /*    BD */ { &decoder32, BxOpcodeTableB8xBF },
+    /*    BE */ { &decoder32, BxOpcodeTableB8xBF },
+    /*    BF */ { &decoder32, BxOpcodeTableB8xBF },
+    /*    C0 */ { &decoder32_modrm, BxOpcodeTableC0 },
+    /*    C1 */ { &decoder32_modrm, BxOpcodeTableC1 },
+    /*    C2 */ { &decoder32, BxOpcodeTableC2_32 },
+    /*    C3 */ { &decoder32, BxOpcodeTableC3_32 },
+    /*    C4 */ { &decoder_vex32, BxOpcodeTableC4_32 },        // VEX prefix
+    /*    C5 */ { &decoder_vex32, BxOpcodeTableC5_32 },        // VEX prefix
+    /*    C6 */ { &decoder32_modrm, BxOpcodeTableC6 },
+    /*    C7 */ { &decoder32_modrm, BxOpcodeTableC7 },
+    /*    C8 */ { &decoder32, BxOpcodeTableC8_32 },
+    /*    C9 */ { &decoder32, BxOpcodeTableC9_32 },
+    /*    CA */ { &decoder32, BxOpcodeTableCA },
+    /*    CB */ { &decoder32, BxOpcodeTableCB },
+    /*    CC */ { &decoder_simple32, BxOpcodeTableCC },
+    /*    CD */ { &decoder32, BxOpcodeTableCD },
+    /*    CE */ { &decoder_simple32, BxOpcodeTableCE },
+    /*    CF */ { &decoder32, BxOpcodeTableCF_32 },
+    /*    D0 */ { &decoder32_modrm, BxOpcodeTableD0 },
+    /*    D1 */ { &decoder32_modrm, BxOpcodeTableD1 },
+    /*    D2 */ { &decoder32_modrm, BxOpcodeTableD2 },
+    /*    D3 */ { &decoder32_modrm, BxOpcodeTableD3 },
+    /*    D4 */ { &decoder32, BxOpcodeTableD4 },
+    /*    D5 */ { &decoder32, BxOpcodeTableD5 },
+    /*    D6 */ { &decoder_simple32, BxOpcodeTableD6 },
+    /*    D7 */ { &decoder_simple32, BxOpcodeTableD7 },
+    /*    D8 */ { &decoder32_fp_escape, NULL },
+    /*    D9 */ { &decoder32_fp_escape, NULL },
+    /*    DA */ { &decoder32_fp_escape, NULL },
+    /*    DB */ { &decoder32_fp_escape, NULL },
+    /*    DC */ { &decoder32_fp_escape, NULL },
+    /*    DD */ { &decoder32_fp_escape, NULL },
+    /*    DE */ { &decoder32_fp_escape, NULL },
+    /*    DF */ { &decoder32_fp_escape, NULL },
+    /*    E0 */ { &decoder32, BxOpcodeTableE0_32 },
+    /*    E1 */ { &decoder32, BxOpcodeTableE1_32 },
+    /*    E2 */ { &decoder32, BxOpcodeTableE2_32 },
+    /*    E3 */ { &decoder32, BxOpcodeTableE3_32 },
+    /*    E4 */ { &decoder32, BxOpcodeTableE4 },
+    /*    E5 */ { &decoder32, BxOpcodeTableE5 },
+    /*    E6 */ { &decoder32, BxOpcodeTableE6 },
+    /*    E7 */ { &decoder32, BxOpcodeTableE7 },
+    /*    E8 */ { &decoder32, BxOpcodeTableE8_32 },
+    /*    E9 */ { &decoder32, BxOpcodeTableE9_32 },
+    /*    EA */ { &decoder32, BxOpcodeTableEA_32 },
+    /*    EB */ { &decoder32, BxOpcodeTableEB_32 },
+    /*    EC */ { &decoder32, BxOpcodeTableEC },
+    /*    ED */ { &decoder32, BxOpcodeTableED },
+    /*    EE */ { &decoder32, BxOpcodeTableEE },
+    /*    EF */ { &decoder32, BxOpcodeTableEF },
+    /*    F0 */ { &decoder_ud32, NULL },           // LOCK:
+    /*    F1 */ { &decoder_simple32, BxOpcodeTableF1 },
+    /*    F2 */ { &decoder_ud32, NULL },           // REPNE/REPNZ
+    /*    F3 */ { &decoder_ud32, NULL },           // REP, REPE/REPZ
+    /*    F4 */ { &decoder_simple32, BxOpcodeTableF4 },
+    /*    F5 */ { &decoder_simple32, BxOpcodeTableF5 },
+    /*    F6 */ { &decoder32_modrm, BxOpcodeTableF6 },
+    /*    F7 */ { &decoder32_modrm, BxOpcodeTableF7 },
+    /*    F8 */ { &decoder_simple32, BxOpcodeTableF8 },
+    /*    F9 */ { &decoder_simple32, BxOpcodeTableF9 },
+    /*    FA */ { &decoder_simple32, BxOpcodeTableFA },
+    /*    FB */ { &decoder_simple32, BxOpcodeTableFB },
+    /*    FC */ { &decoder_simple32, BxOpcodeTableFC },
+    /*    FD */ { &decoder_simple32, BxOpcodeTableFD },
+    /*    FE */ { &decoder32_modrm, BxOpcodeTableFE },
+    /*    FF */ { &decoder32_modrm, BxOpcodeTableFF },
+    /* 0F 00 */ { &decoder32_modrm, BxOpcodeTable0F00 },
+    /* 0F 01 */ { &decoder32_modrm, BxOpcodeTable0F01 },
+    /* 0F 02 */ { &decoder32_modrm, BxOpcodeTable0F02 },
+    /* 0F 03 */ { &decoder32_modrm, BxOpcodeTable0F03 },
+    /* 0F 04 */ { &decoder_ud32, NULL },
+    /* 0F 05 */ { &decoder_simple32, BxOpcodeTable0F05_32 },
+    /* 0F 06 */ { &decoder_simple32, BxOpcodeTable0F06 },
+    /* 0F 07 */ { &decoder_simple32, BxOpcodeTable0F07_32 },
+    /* 0F 08 */ { &decoder_simple32, BxOpcodeTable0F08 },
+    /* 0F 09 */ { &decoder_simple32, BxOpcodeTable0F09 },
+    /* 0F 0A */ { &decoder_ud32, NULL },
+    /* 0F 0B */ { &decoder_simple32, BxOpcodeTable0F0B },
+    /* 0F 0C */ { &decoder_ud32, NULL },
+    /* 0F 0D */ { &decoder32_modrm, BxOpcodeTable0F0D },
+    /* 0F 0E */ { &decoder_simple32, BxOpcodeTable0F0E },
+    /* 0F 0F */ { &decoder32_3dnow, NULL },
+    /* 0F 10 */ { &decoder32_modrm, BxOpcodeTable0F10 },
+    /* 0F 11 */ { &decoder32_modrm, BxOpcodeTable0F11 },
+    /* 0F 12 */ { &decoder32_modrm, BxOpcodeTable0F12 },
+    /* 0F 13 */ { &decoder32_modrm, BxOpcodeTable0F13 },
+    /* 0F 14 */ { &decoder32_modrm, BxOpcodeTable0F14 },
+    /* 0F 15 */ { &decoder32_modrm, BxOpcodeTable0F15 },
+    /* 0F 16 */ { &decoder32_modrm, BxOpcodeTable0F16 },
+    /* 0F 17 */ { &decoder32_modrm, BxOpcodeTable0F17 },
+ #if BX_CPU_LEVEL >= 6
+    /* 0F 18 */ { &decoder32_modrm, BxOpcodeTable0F18 },
+    /* 0F 19 */ { &decoder32_modrm, BxOpcodeTableMultiByteNOP },
+    /* 0F 1A */ { &decoder32_modrm, BxOpcodeTableMultiByteNOP },
+    /* 0F 1B */ { &decoder32_modrm, BxOpcodeTableMultiByteNOP },
+    /* 0F 1C */ { &decoder32_modrm, BxOpcodeTableMultiByteNOP },
+    /* 0F 1D */ { &decoder32_modrm, BxOpcodeTableMultiByteNOP },
+ #if BX_SUPPORT_CET
+    /* 0F 1E */ { &decoder32_modrm, BxOpcodeTable0F1E },
+ #else
+    /* 0F 1E */ { &decoder32_modrm, BxOpcodeTableMultiByteNOP },
+ #endif
+    /* 0F 1F */ { &decoder32_modrm, BxOpcodeTableMultiByteNOP },
+ #else
+    /* 0F 18 */ { &decoder_ud32, NULL },
+    /* 0F 19 */ { &decoder_ud32, NULL },
+    /* 0F 1A */ { &decoder_ud32, NULL },
+    /* 0F 1B */ { &decoder_ud32, NULL },
+    /* 0F 1C */ { &decoder_ud32, NULL },
+    /* 0F 1D */ { &decoder_ud32, NULL },
+    /* 0F 1E */ { &decoder_ud32, NULL },
+    /* 0F 1F */ { &decoder_ud32, NULL },
+ #endif
+    /* 0F 20 */ { &decoder_creg32, BxOpcodeTable0F20_32 },
+    /* 0F 21 */ { &decoder_creg32, BxOpcodeTable0F21_32 },
+    /* 0F 22 */ { &decoder_creg32, BxOpcodeTable0F22_32 },
+    /* 0F 23 */ { &decoder_creg32, BxOpcodeTable0F23_32 },
+    /* 0F 24 */ { &decoder_creg32, BxOpcodeTable0F24 },
+    /* 0F 25 */ { &decoder_ud32, NULL },
+    /* 0F 26 */ { &decoder_creg32, BxOpcodeTable0F26 },
+    /* 0F 27 */ { &decoder_ud32, NULL },
+    /* 0F 28 */ { &decoder32_modrm, BxOpcodeTable0F28 },
+    /* 0F 29 */ { &decoder32_modrm, BxOpcodeTable0F29 },
+    /* 0F 2A */ { &decoder32_modrm, BxOpcodeTable0F2A },
+    /* 0F 2B */ { &decoder32_modrm, BxOpcodeTable0F2B },
+    /* 0F 2C */ { &decoder32_modrm, BxOpcodeTable0F2C },
+    /* 0F 2D */ { &decoder32_modrm, BxOpcodeTable0F2D },
+    /* 0F 2E */ { &decoder32_modrm, BxOpcodeTable0F2E },
+    /* 0F 2F */ { &decoder32_modrm, BxOpcodeTable0F2F },
+    /* 0F 30 */ { &decoder_simple32, BxOpcodeTable0F30 },
+    /* 0F 31 */ { &decoder_simple32, BxOpcodeTable0F31 },
+    /* 0F 32 */ { &decoder_simple32, BxOpcodeTable0F32 },
+    /* 0F 33 */ { &decoder_simple32, BxOpcodeTable0F33 },
+    /* 0F 34 */ { &decoder_simple32, BxOpcodeTable0F34 },
+    /* 0F 35 */ { &decoder_simple32, BxOpcodeTable0F35 },
+    /* 0F 36 */ { &decoder_ud32, NULL },
+    /* 0F 37 */ { &decoder32, BxOpcodeTable0F37 },
+    /* 0F 38 */ { &decoder32_modrm, NULL },          // 3-byte escape
+    /* 0F 39 */ { &decoder_ud32, NULL },
+    /* 0F 3A */ { &decoder32_modrm, NULL },          // 3-byte escape
+    /* 0F 3B */ { &decoder_ud32, NULL },
+    /* 0F 3C */ { &decoder_ud32, NULL },
+    /* 0F 3D */ { &decoder_ud32, NULL },
+    /* 0F 3E */ { &decoder_ud32, NULL },
+    /* 0F 3F */ { &decoder_ud32, NULL },
+    /* 0F 40 */ { &decoder32_modrm, BxOpcodeTable0F40 },
+    /* 0F 41 */ { &decoder32_modrm, BxOpcodeTable0F41 },
+    /* 0F 42 */ { &decoder32_modrm, BxOpcodeTable0F42 },
+    /* 0F 43 */ { &decoder32_modrm, BxOpcodeTable0F43 },
+    /* 0F 44 */ { &decoder32_modrm, BxOpcodeTable0F44 },
+    /* 0F 45 */ { &decoder32_modrm, BxOpcodeTable0F45 },
+    /* 0F 46 */ { &decoder32_modrm, BxOpcodeTable0F46 },
+    /* 0F 47 */ { &decoder32_modrm, BxOpcodeTable0F47 },
+    /* 0F 48 */ { &decoder32_modrm, BxOpcodeTable0F48 },
+    /* 0F 49 */ { &decoder32_modrm, BxOpcodeTable0F49 },
+    /* 0F 4A */ { &decoder32_modrm, BxOpcodeTable0F4A },
+    /* 0F 4B */ { &decoder32_modrm, BxOpcodeTable0F4B },
+    /* 0F 4C */ { &decoder32_modrm, BxOpcodeTable0F4C },
+    /* 0F 4D */ { &decoder32_modrm, BxOpcodeTable0F4D },
+    /* 0F 4E */ { &decoder32_modrm, BxOpcodeTable0F4E },
+    /* 0F 4F */ { &decoder32_modrm, BxOpcodeTable0F4F },
+    /* 0F 50 */ { &decoder32_modrm, BxOpcodeTable0F50 },
+    /* 0F 51 */ { &decoder32_modrm, BxOpcodeTable0F51 },
+    /* 0F 52 */ { &decoder32_modrm, BxOpcodeTable0F52 },
+    /* 0F 53 */ { &decoder32_modrm, BxOpcodeTable0F53 },
+    /* 0F 54 */ { &decoder32_modrm, BxOpcodeTable0F54 },
+    /* 0F 55 */ { &decoder32_modrm, BxOpcodeTable0F55 },
+    /* 0F 56 */ { &decoder32_modrm, BxOpcodeTable0F56 },
+    /* 0F 57 */ { &decoder32_modrm, BxOpcodeTable0F57 },
+    /* 0F 58 */ { &decoder32_modrm, BxOpcodeTable0F58 },
+    /* 0F 59 */ { &decoder32_modrm, BxOpcodeTable0F59 },
+    /* 0F 5A */ { &decoder32_modrm, BxOpcodeTable0F5A },
+    /* 0F 5B */ { &decoder32_modrm, BxOpcodeTable0F5B },
+    /* 0F 5C */ { &decoder32_modrm, BxOpcodeTable0F5C },
+    /* 0F 5D */ { &decoder32_modrm, BxOpcodeTable0F5D },
+    /* 0F 5E */ { &decoder32_modrm, BxOpcodeTable0F5E },
+    /* 0F 5F */ { &decoder32_modrm, BxOpcodeTable0F5F },
+    /* 0F 60 */ { &decoder32_modrm, BxOpcodeTable0F60 },
+    /* 0F 61 */ { &decoder32_modrm, BxOpcodeTable0F61 },
+    /* 0F 62 */ { &decoder32_modrm, BxOpcodeTable0F62 },
+    /* 0F 63 */ { &decoder32_modrm, BxOpcodeTable0F63 },
+    /* 0F 64 */ { &decoder32_modrm, BxOpcodeTable0F64 },
+    /* 0F 65 */ { &decoder32_modrm, BxOpcodeTable0F65 },
+    /* 0F 66 */ { &decoder32_modrm, BxOpcodeTable0F66 },
+    /* 0F 67 */ { &decoder32_modrm, BxOpcodeTable0F67 },
+    /* 0F 68 */ { &decoder32_modrm, BxOpcodeTable0F68 },
+    /* 0F 69 */ { &decoder32_modrm, BxOpcodeTable0F69 },
+    /* 0F 6A */ { &decoder32_modrm, BxOpcodeTable0F6A },
+    /* 0F 6B */ { &decoder32_modrm, BxOpcodeTable0F6B },
+    /* 0F 6C */ { &decoder32_modrm, BxOpcodeTable0F6C },
+    /* 0F 6D */ { &decoder32_modrm, BxOpcodeTable0F6D },
+    /* 0F 6E */ { &decoder32_modrm, BxOpcodeTable0F6E },
+    /* 0F 6F */ { &decoder32_modrm, BxOpcodeTable0F6F },
+    /* 0F 70 */ { &decoder32_modrm, BxOpcodeTable0F70 },
+    /* 0F 71 */ { &decoder32_modrm, BxOpcodeTable0F71 },
+    /* 0F 72 */ { &decoder32_modrm, BxOpcodeTable0F72 },
+    /* 0F 73 */ { &decoder32_modrm, BxOpcodeTable0F73 },
+    /* 0F 74 */ { &decoder32_modrm, BxOpcodeTable0F74 },
+    /* 0F 75 */ { &decoder32_modrm, BxOpcodeTable0F75 },
+    /* 0F 76 */ { &decoder32_modrm, BxOpcodeTable0F76 },
+    /* 0F 77 */ { &decoder32, BxOpcodeTable0F77 },
+    /* 0F 78 */ { &decoder32_modrm, BxOpcodeTable0F78 },
+    /* 0F 79 */ { &decoder32_modrm, BxOpcodeTable0F79 },
+    /* 0F 7A */ { &decoder_ud32, NULL },
+    /* 0F 7B */ { &decoder_ud32, NULL },
+    /* 0F 7C */ { &decoder32_modrm, BxOpcodeTable0F7C },
+    /* 0F 7D */ { &decoder32_modrm, BxOpcodeTable0F7D },
+    /* 0F 7E */ { &decoder32_modrm, BxOpcodeTable0F7E },
+    /* 0F 7F */ { &decoder32_modrm, BxOpcodeTable0F7F },
+    /* 0F 80 */ { &decoder32, BxOpcodeTable0F80_32 },
+    /* 0F 81 */ { &decoder32, BxOpcodeTable0F81_32 },
+    /* 0F 82 */ { &decoder32, BxOpcodeTable0F82_32 },
+    /* 0F 83 */ { &decoder32, BxOpcodeTable0F83_32 },
+    /* 0F 84 */ { &decoder32, BxOpcodeTable0F84_32 },
+    /* 0F 85 */ { &decoder32, BxOpcodeTable0F85_32 },
+    /* 0F 86 */ { &decoder32, BxOpcodeTable0F86_32 },
+    /* 0F 87 */ { &decoder32, BxOpcodeTable0F87_32 },
+    /* 0F 88 */ { &decoder32, BxOpcodeTable0F88_32 },
+    /* 0F 89 */ { &decoder32, BxOpcodeTable0F89_32 },
+    /* 0F 8A */ { &decoder32, BxOpcodeTable0F8A_32 },
+    /* 0F 8B */ { &decoder32, BxOpcodeTable0F8B_32 },
+    /* 0F 8C */ { &decoder32, BxOpcodeTable0F8C_32 },
+    /* 0F 8D */ { &decoder32, BxOpcodeTable0F8D_32 },
+    /* 0F 8E */ { &decoder32, BxOpcodeTable0F8E_32 },
+    /* 0F 8F */ { &decoder32, BxOpcodeTable0F8F_32 },
+    /* 0F 90 */ { &decoder32_modrm, BxOpcodeTable0F90 },
+    /* 0F 91 */ { &decoder32_modrm, BxOpcodeTable0F91 },
+    /* 0F 92 */ { &decoder32_modrm, BxOpcodeTable0F92 },
+    /* 0F 93 */ { &decoder32_modrm, BxOpcodeTable0F93 },
+    /* 0F 94 */ { &decoder32_modrm, BxOpcodeTable0F94 },
+    /* 0F 95 */ { &decoder32_modrm, BxOpcodeTable0F95 },
+    /* 0F 96 */ { &decoder32_modrm, BxOpcodeTable0F96 },
+    /* 0F 97 */ { &decoder32_modrm, BxOpcodeTable0F97 },
+    /* 0F 98 */ { &decoder32_modrm, BxOpcodeTable0F98 },
+    /* 0F 99 */ { &decoder32_modrm, BxOpcodeTable0F99 },
+    /* 0F 9A */ { &decoder32_modrm, BxOpcodeTable0F9A },
+    /* 0F 9B */ { &decoder32_modrm, BxOpcodeTable0F9B },
+    /* 0F 9C */ { &decoder32_modrm, BxOpcodeTable0F9C },
+    /* 0F 9D */ { &decoder32_modrm, BxOpcodeTable0F9D },
+    /* 0F 9E */ { &decoder32_modrm, BxOpcodeTable0F9E },
+    /* 0F 9F */ { &decoder32_modrm, BxOpcodeTable0F9F },
+    /* 0F A0 */ { &decoder32, BxOpcodeTable0FA0 },
+    /* 0F A1 */ { &decoder32, BxOpcodeTable0FA1 },
+    /* 0F A2 */ { &decoder_simple32, BxOpcodeTable0FA2 },
+    /* 0F A3 */ { &decoder32_modrm, BxOpcodeTable0FA3 },
+    /* 0F A4 */ { &decoder32_modrm, BxOpcodeTable0FA4 },
+    /* 0F A5 */ { &decoder32_modrm, BxOpcodeTable0FA5 },
+    /* 0F A6 */ { &decoder_ud32, NULL },
+    /* 0F A7 */ { &decoder_ud32, NULL },
+    /* 0F A8 */ { &decoder32, BxOpcodeTable0FA8 },
+    /* 0F A9 */ { &decoder32, BxOpcodeTable0FA9 },
+    /* 0F AA */ { &decoder_simple32, BxOpcodeTable0FAA },
+    /* 0F AB */ { &decoder32_modrm, BxOpcodeTable0FAB },
+    /* 0F AC */ { &decoder32_modrm, BxOpcodeTable0FAC },
+    /* 0F AD */ { &decoder32_modrm, BxOpcodeTable0FAD },
+    /* 0F AE */ { &decoder32_modrm, BxOpcodeTable0FAE },
+    /* 0F AF */ { &decoder32_modrm, BxOpcodeTable0FAF },
+    /* 0F B0 */ { &decoder32_modrm, BxOpcodeTable0FB0 },
+    /* 0F B1 */ { &decoder32_modrm, BxOpcodeTable0FB1 },
+    /* 0F B2 */ { &decoder32_modrm, BxOpcodeTable0FB2 },
+    /* 0F B3 */ { &decoder32_modrm, BxOpcodeTable0FB3 },
+    /* 0F B4 */ { &decoder32_modrm, BxOpcodeTable0FB4 },
+    /* 0F B5 */ { &decoder32_modrm, BxOpcodeTable0FB5 },
+    /* 0F B6 */ { &decoder32_modrm, BxOpcodeTable0FB6 },
+    /* 0F B7 */ { &decoder32_modrm, BxOpcodeTable0FB7 },
+    /* 0F B8 */ { &decoder32_modrm, BxOpcodeTable0FB8 },
+    /* 0F B9 */ { &decoder32_modrm, BxOpcodeTable0FB9 },
+    /* 0F BA */ { &decoder32_modrm, BxOpcodeTable0FBA },
+    /* 0F BB */ { &decoder32_modrm, BxOpcodeTable0FBB },
+    /* 0F BC */ { &decoder32_modrm, BxOpcodeTable0FBC },
+    /* 0F BD */ { &decoder32_modrm, BxOpcodeTable0FBD },
+    /* 0F BE */ { &decoder32_modrm, BxOpcodeTable0FBE },
+    /* 0F BF */ { &decoder32_modrm, BxOpcodeTable0FBF },
+    /* 0F C0 */ { &decoder32_modrm, BxOpcodeTable0FC0 },
+    /* 0F C1 */ { &decoder32_modrm, BxOpcodeTable0FC1 },
+    /* 0F C2 */ { &decoder32_modrm, BxOpcodeTable0FC2 },
+    /* 0F C3 */ { &decoder32_modrm, BxOpcodeTable0FC3 },
+    /* 0F C4 */ { &decoder32_modrm, BxOpcodeTable0FC4 },
+    /* 0F C5 */ { &decoder32_modrm, BxOpcodeTable0FC5 },
+    /* 0F C6 */ { &decoder32_modrm, BxOpcodeTable0FC6 },
+    /* 0F C7 */ { &decoder32_modrm, BxOpcodeTable0FC7 },
+    /* 0F C8 */ { &decoder32, BxOpcodeTable0FC8x0FCF },
+    /* 0F C9 */ { &decoder32, BxOpcodeTable0FC8x0FCF },
+    /* 0F CA */ { &decoder32, BxOpcodeTable0FC8x0FCF },
+    /* 0F CB */ { &decoder32, BxOpcodeTable0FC8x0FCF },
+    /* 0F CC */ { &decoder32, BxOpcodeTable0FC8x0FCF },
+    /* 0F CD */ { &decoder32, BxOpcodeTable0FC8x0FCF },
+    /* 0F CE */ { &decoder32, BxOpcodeTable0FC8x0FCF },
+    /* 0F CF */ { &decoder32, BxOpcodeTable0FC8x0FCF },
+    /* 0F D0 */ { &decoder32_modrm, BxOpcodeTable0FD0 },
+    /* 0F D1 */ { &decoder32_modrm, BxOpcodeTable0FD1 },
+    /* 0F D2 */ { &decoder32_modrm, BxOpcodeTable0FD2 },
+    /* 0F D3 */ { &decoder32_modrm, BxOpcodeTable0FD3 },
+    /* 0F D4 */ { &decoder32_modrm, BxOpcodeTable0FD4 },
+    /* 0F D5 */ { &decoder32_modrm, BxOpcodeTable0FD5 },
+    /* 0F D6 */ { &decoder32_modrm, BxOpcodeTable0FD6 },
+    /* 0F D7 */ { &decoder32_modrm, BxOpcodeTable0FD7 },
+    /* 0F D8 */ { &decoder32_modrm, BxOpcodeTable0FD8 },
+    /* 0F D9 */ { &decoder32_modrm, BxOpcodeTable0FD9 },
+    /* 0F DA */ { &decoder32_modrm, BxOpcodeTable0FDA },
+    /* 0F DB */ { &decoder32_modrm, BxOpcodeTable0FDB },
+    /* 0F DC */ { &decoder32_modrm, BxOpcodeTable0FDC },
+    /* 0F DD */ { &decoder32_modrm, BxOpcodeTable0FDD },
+    /* 0F DE */ { &decoder32_modrm, BxOpcodeTable0FDE },
+    /* 0F DF */ { &decoder32_modrm, BxOpcodeTable0FDF },
+    /* 0F E0 */ { &decoder32_modrm, BxOpcodeTable0FE0 },
+    /* 0F E1 */ { &decoder32_modrm, BxOpcodeTable0FE1 },
+    /* 0F E2 */ { &decoder32_modrm, BxOpcodeTable0FE2 },
+    /* 0F E3 */ { &decoder32_modrm, BxOpcodeTable0FE3 },
+    /* 0F E4 */ { &decoder32_modrm, BxOpcodeTable0FE4 },
+    /* 0F E5 */ { &decoder32_modrm, BxOpcodeTable0FE5 },
+    /* 0F E6 */ { &decoder32_modrm, BxOpcodeTable0FE6 },
+    /* 0F E7 */ { &decoder32_modrm, BxOpcodeTable0FE7 },
+    /* 0F E8 */ { &decoder32_modrm, BxOpcodeTable0FE8 },
+    /* 0F E9 */ { &decoder32_modrm, BxOpcodeTable0FE9 },
+    /* 0F EA */ { &decoder32_modrm, BxOpcodeTable0FEA },
+    /* 0F EB */ { &decoder32_modrm, BxOpcodeTable0FEB },
+    /* 0F EC */ { &decoder32_modrm, BxOpcodeTable0FEC },
+    /* 0F ED */ { &decoder32_modrm, BxOpcodeTable0FED },
+    /* 0F EE */ { &decoder32_modrm, BxOpcodeTable0FEE },
+    /* 0F EF */ { &decoder32_modrm, BxOpcodeTable0FEF },
+    /* 0F F0 */ { &decoder32_modrm, BxOpcodeTable0FF0 },
+    /* 0F F1 */ { &decoder32_modrm, BxOpcodeTable0FF1 },
+    /* 0F F2 */ { &decoder32_modrm, BxOpcodeTable0FF2 },
+    /* 0F F3 */ { &decoder32_modrm, BxOpcodeTable0FF3 },
+    /* 0F F4 */ { &decoder32_modrm, BxOpcodeTable0FF4 },
+    /* 0F F5 */ { &decoder32_modrm, BxOpcodeTable0FF5 },
+    /* 0F F6 */ { &decoder32_modrm, BxOpcodeTable0FF6 },
+    /* 0F F7 */ { &decoder32_modrm, BxOpcodeTable0FF7 },
+    /* 0F F8 */ { &decoder32_modrm, BxOpcodeTable0FF8 },
+    /* 0F F9 */ { &decoder32_modrm, BxOpcodeTable0FF9 },
+    /* 0F FA */ { &decoder32_modrm, BxOpcodeTable0FFA },
+    /* 0F FB */ { &decoder32_modrm, BxOpcodeTable0FFB },
+    /* 0F FC */ { &decoder32_modrm, BxOpcodeTable0FFC },
+    /* 0F FD */ { &decoder32_modrm, BxOpcodeTable0FFD },
+    /* 0F FE */ { &decoder32_modrm, BxOpcodeTable0FFE },
+    /* 0F FF */ { &decoder_simple32, BxOpcodeTable0FFF }
+};
+
+int fetchDecode32(const Bit8u* iptr, bool is_32, bxInstruction_c* i, unsigned remainingInPage)
+{
+    if (remainingInPage > 15) remainingInPage = 15;
+    i->setILen(remainingInPage);
+
+    unsigned remain = remainingInPage; // remain must be at least 1
+    unsigned b1;
+    int ia_opcode = BX_IA_ERROR;
+    unsigned seg_override = BX_SEG_REG_NULL;
+#if BX_SUPPORT_CET
+    unsigned seg_override_cet = BX_SEG_REG_NULL;
+#endif
+    bool os_32 = is_32, lock = 0;
+    unsigned sse_prefix = SSE_PREFIX_NONE;
+
+    i->init(/*os32*/ is_32,  /*as32*/ is_32,
+        /*os64*/     0,  /*as64*/     0);
+
+fetch_b1:
+    b1 = *iptr++;
+    remain--;
+
+#if BX_SUPPORT_CET
+    // DS prefix is still recorded for CET Endbranch suppress hint even if overridden by other prefixes later
+    if (b1 == 0x3e)
+        seg_override_cet = BX_SEG_REG_DS;
+#endif
+
+    switch (b1) {
+    case 0x0f: // 2-byte escape
+        if (remain != 0) {
+            remain--;
+            b1 = 0x100 | *iptr++;
+            break;
+        }
+        return(-1);
+    case 0x66: // OpSize
+        os_32 = !is_32;
+        if (!sse_prefix) sse_prefix = SSE_PREFIX_66;
+        i->setOs32B(os_32);
+        if (remain != 0) {
+            goto fetch_b1;
+        }
+        return(-1);
+    case 0x67: // AddrSize
+        i->setAs32B(!is_32);
+        if (remain != 0) {
+            goto fetch_b1;
+        }
+        return(-1);
+    case 0xf2: // REPNE/REPNZ
+    case 0xf3: // REP/REPE/REPZ
+        sse_prefix = (b1 & 3) ^ 1;
+        i->setLockRepUsed(b1 & 3);
+        if (remain != 0) {
+            goto fetch_b1;
+        }
+        return(-1);
+    case 0x26: // ES:
+    case 0x2e: // CS:
+    case 0x36: // SS:
+    case 0x3e: // DS:
+        seg_override = (b1 >> 3) & 3;
+        if (remain != 0) {
+            goto fetch_b1;
+        }
+        return(-1);
+    case 0x64: // FS:
+    case 0x65: // GS:
+        seg_override = (b1 & 0xf);
+        if (remain != 0) {
+            goto fetch_b1;
+        }
+        return(-1);
+    case 0xf0: // LOCK:
+        lock = 1;
+        if (remain != 0) {
+            goto fetch_b1;
+        }
+        return(-1);
+    default:
+        break;
+    }
+
+    BxOpcodeDecodeDescriptor32* decode_descriptor = &decode32_descriptor[b1];
+    BxFetchDecode32Ptr decode_method = decode_descriptor->decode_method;
+    const void* opcode_table = decode_descriptor->opcode_table;
+
+#if BX_CPU_LEVEL >= 6
+    if (b1 == 0x138 || b1 == 0x13a) {
+        if (remain == 0)
+            return(-1);
+        Bit8u opcode = *iptr++;
+        if (b1 == 0x138) {
+            opcode_table = BxOpcodeTable0F38[opcode];
+            b1 = 0x200 | opcode;
+        }
+        else if (b1 == 0x13a) {
+            opcode_table = BxOpcodeTable0F3A[opcode];
+            b1 = 0x300 | opcode;
+        }
+        remain--;
+    }
+#endif
+
+    i->setSeg(BX_SEG_REG_DS); // default segment is DS:
+#if BX_SUPPORT_CET
+    i->setCetSegOverride(seg_override_cet);
+#endif
+
+    i->modRMForm.Id = 0;
+
+    ia_opcode = (*decode_method)(iptr, remain, i, b1, sse_prefix, opcode_table);
+    if (ia_opcode < 0)
+        return(-1);
+
+    i->setILen(remainingInPage - remain);
+    i->setIaOpcode(ia_opcode);
+
+    // assign memory segment override
+    if (!BX_NULL_SEG_REG(seg_override))
+        i->setSeg(seg_override);
+
+    Bit32u op_flags = BxOpcodesTable[ia_opcode].opflags;
+
+    if (lock) {
+        i->setLock();
+        // lock prefix not allowed or destination operand is not memory
+        if (i->modC0() || !(op_flags & BX_LOCKABLE)) {
+#if BX_CPU_LEVEL >= 6
+            if ((op_flags & BX_LOCKABLE) != 0) {
+                if (ia_opcode == BX_IA_MOV_CR0Rd)
+                    i->setSrcReg(0, 8); // extend CR0 -> CR8
+                else if (ia_opcode == BX_IA_MOV_RdCR0)
+                    i->setSrcReg(1, 8); // extend CR0 -> CR8
+                else
+                    i->setIaOpcode(BX_IA_ERROR); // replace execution function with undefined-opcode
+            }
+            else
+#endif
+            {
+                // replace execution function with undefined-opcode
+                i->setIaOpcode(BX_IA_ERROR);
+            }
+        }
+    }
+
+    return(0);
+}
+
+#ifndef BX_STANDALONE_DECODER
+
+int BX_CPU_C::assignHandler(bxInstruction_c* i, Bit32u fetchModeMask)
+{
+    unsigned ia_opcode = i->getIaOpcode();
+
+    if (!i->modC0()) {
+        i->execute1 = BxOpcodesTable[ia_opcode].execute1;
+        i->handlers.execute2 = BxOpcodesTable[ia_opcode].execute2;
+
+        if (ia_opcode == BX_IA_MOV_Op32_GdEd) {
+            if (i->seg() == BX_SEG_REG_SS)
+                i->execute1 = &BX_CPU_C::MOV32S_GdEdM;
+        }
+        if (ia_opcode == BX_IA_MOV_Op32_EdGd) {
+            if (i->seg() == BX_SEG_REG_SS)
+                i->execute1 = &BX_CPU_C::MOV32S_EdGdM;
+        }
+    }
+    else {
+        i->execute1 = BxOpcodesTable[ia_opcode].execute2;
+        i->handlers.execute2 = NULL;
+    }
+
+    BX_ASSERT(i->execute1);
+
+    Bit32u op_flags = BxOpcodesTable[ia_opcode].opflags;
+
+#if BX_SUPPORT_EVEX
+    if ((op_flags & BX_PREPARE_EVEX) != 0) {
+        bool allow512 = BX_CPU_THIS_PTR cpuid->support_avx10_512();
+#if BX_SUPPORT_VMX
+        if (BX_CPU_THIS_PTR in_vmx_guest && BX_CPU_THIS_PTR vmcs.vmexec_ctrls3.EMULATE_AVX10_VL256()) allow512 = false;
+#endif
+        if (!allow512 && i->getVL() == BX_VL512 && (op_flags & BX_EVEX_VL_IGNORE) == 0) {
+    //debug        BX_DEBUG(("%s: VL512 is not supported for this processor", i->getIaOpcodeNameShort()));
+            i->execute1 = &BX_CPU_C::BxError;
+        }
+
+        if (i->getEvexb()) {
+            if (!i->modC0()) {
+                if ((op_flags & BX_PREPARE_EVEX_NO_BROADCAST) == BX_PREPARE_EVEX_NO_BROADCAST) {
+    //debug         BX_DEBUG(("%s: broadcast is not supported for this instruction", i->getIaOpcodeNameShort()));
+                    i->execute1 = &BX_CPU_C::BxError;
+                }
+            }
+            else {
+                if ((op_flags & BX_PREPARE_EVEX_NO_SAE) == BX_PREPARE_EVEX_NO_SAE) {
+    //debug               BX_DEBUG(("%s: EVEX.b in reg form is not allowed for instructions which cannot cause floating point exception", i->getIaOpcodeNameShort()));
+                    i->execute1 = &BX_CPU_C::BxError;
+                }
+            }
+        }
+
+        if (!i->getEvexU()) {
+            if (!BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_AVX10_2)) {
+    //debug            BX_DEBUG(("%s: EVEX.U must be '1 without AVX10.2", i->getIaOpcodeNameShort()));
+                i->execute1 = &BX_CPU_C::BxError;
+            }
+        }
+    }
+#endif
+
+    if (!(fetchModeMask & BX_FETCH_MODE_FPU_MMX_OK)) {
+        if (op_flags & BX_PREPARE_FPU) {
+            if (i->execute1 != &BX_CPU_C::BxError) i->execute1 = &BX_CPU_C::BxNoFPU;
+            return(1);
+        }
+        if (op_flags & BX_PREPARE_MMX) {
+            if (i->execute1 != &BX_CPU_C::BxError) i->execute1 = &BX_CPU_C::BxNoMMX;
+            return(1);
+        }
+    }
+#if BX_CPU_LEVEL >= 6
+    if (!(fetchModeMask & BX_FETCH_MODE_SSE_OK)) {
+        if (op_flags & BX_PREPARE_SSE) {
+            if (i->execute1 != &BX_CPU_C::BxError) i->execute1 = &BX_CPU_C::BxNoSSE;
+            return(1);
+        }
+    }
+#if BX_SUPPORT_AVX
+    if (!(fetchModeMask & BX_FETCH_MODE_AVX_OK)) {
+        if (op_flags & BX_PREPARE_AVX) {
+            if (i->execute1 != &BX_CPU_C::BxError) i->execute1 = &BX_CPU_C::BxNoAVX;
+            return(1);
+        }
+    }
+#if BX_SUPPORT_EVEX
+    if (!(fetchModeMask & BX_FETCH_MODE_OPMASK_OK)) {
+        if (op_flags & BX_PREPARE_OPMASK) {
+            if (i->execute1 != &BX_CPU_C::BxError) i->execute1 = &BX_CPU_C::BxNoOpMask;
+            return(1);
+        }
+    }
+    if (!(fetchModeMask & BX_FETCH_MODE_EVEX_OK)) {
+        if (op_flags & BX_PREPARE_EVEX) {
+            if (i->execute1 != &BX_CPU_C::BxError) i->execute1 = &BX_CPU_C::BxNoEVEX;
+            return(1);
+        }
+    }
+#if BX_SUPPORT_AMX
+    if (!(fetchModeMask & BX_FETCH_MODE_AMX_OK)) {
+        if (op_flags & BX_PREPARE_AMX) {
+            if (i->execute1 != &BX_CPU_C::BxError) i->execute1 = &BX_CPU_C::BxNoAMX;
+            return(1);
+        }
+    }
+#endif
+#endif
+#endif
+#endif
+
+    if ((op_flags & BX_TRACE_END) != 0 || i->execute1 == &BX_CPU_C::BxError)
+        return(1);
+
+    return(0);
+}
+
+void BX_CPU_C::init_FetchDecodeTables(void)
+{
+    static Bit8u BxOpcodeFeatures[BX_IA_LAST] =
+    {
+  #define bx_define_opcode(a, b, c, d, e, f, s1, s2, s3, s4, g) f,
+  #include "ia_opcodes.def"
+    };
+#undef  bx_define_opcode
+
+#if BX_CPU_LEVEL > 3
+    if (!BX_CPU_THIS_PTR ia_extensions_bitmask[0])
+        BX_PANIC(("init_FetchDecodeTables: CPU features bitmask is empty !"));
+#endif
+
+    if (BX_IA_LAST > 0xfff)
+        BX_PANIC(("init_FetchDecodeTables: too many opcodes defined !"));
+
+    for (unsigned n = 0; n < BX_IA_LAST; n++) {
+        switch (n) {
+            // special case: these opcodes also supported if 3DNOW! Extensions are supported
+        case BX_IA_MASKMOVQ_PqNq:
+        case BX_IA_MOVNTQ_MqPq:
+        case BX_IA_PAVGB_PqQq:
+        case BX_IA_PAVGW_PqQq:
+        case BX_IA_PEXTRW_GdNqIb:
+        case BX_IA_PINSRW_PqEwIb:
+        case BX_IA_PMAXSW_PqQq:
+        case BX_IA_PMAXUB_PqQq:
+        case BX_IA_PMINSW_PqQq:
+        case BX_IA_PMINUB_PqQq:
+        case BX_IA_PMOVMSKB_GdNq:
+        case BX_IA_PMULHUW_PqQq:
+        case BX_IA_PSADBW_PqQq:
+        case BX_IA_PSHUFW_PqQqIb:
+        case BX_IA_SFENCE:
+            if (BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_3DNOW_EXT)) continue;
+
+        default: break;
+        }
+
+        unsigned ia_opcode_feature = BxOpcodeFeatures[n];
+        if (!BX_CPUID_SUPPORT_ISA_EXTENSION(ia_opcode_feature)) {
+            switch (ia_opcode_feature) {
+            case BX_ISA_AVX512:
+            case BX_ISA_AVX512_DQ:
+            case BX_ISA_AVX512_BW:
+            case BX_ISA_AVX512_CD:
+            case BX_ISA_AVX512_VBMI:
+            case BX_ISA_AVX512_VBMI2:
+            case BX_ISA_AVX512_IFMA52:
+            case BX_ISA_AVX512_VPOPCNTDQ:
+            case BX_ISA_AVX512_VNNI:
+            case BX_ISA_AVX512_BITALG:
+            case BX_ISA_AVX512_BF16:
+            case BX_ISA_AVX512_FP16:
+                // It is possible that AVX512 is not supported on this processor but AVX10 is (for example AVX10_VL256 only)
+                // AVX10_1 includes all above AVX512 extensions
+                if (BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_AVX10_1)) continue;
+
+            default: break;
+            }
+            BxOpcodesTable[n].execute1 = &BX_CPU_C::BxError;
+            BxOpcodesTable[n].execute2 = &BX_CPU_C::BxError;
+            // won't allow this new #UD opcode to check prepare_SSE and similar
+            BxOpcodesTable[n].opflags = 0;
+        }
+    }
+
+    // handle special case - BSF/BSR vs TZCNT/LZCNT
+    if (!BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_LZCNT)) {
+        BxOpcodesTable[BX_IA_LZCNT_GwEw] = BxOpcodesTable[BX_IA_BSR_GwEw];
+        BxOpcodesTable[BX_IA_LZCNT_GdEd] = BxOpcodesTable[BX_IA_BSR_GdEd];
+#if BX_SUPPORT_X86_64
+        BxOpcodesTable[BX_IA_LZCNT_GqEq] = BxOpcodesTable[BX_IA_BSR_GqEq];
+#endif
+    }
+
+    if (!BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_BMI1)) {
+        BxOpcodesTable[BX_IA_TZCNT_GwEw] = BxOpcodesTable[BX_IA_BSF_GwEw];
+        BxOpcodesTable[BX_IA_TZCNT_GdEd] = BxOpcodesTable[BX_IA_BSF_GdEd];
+#if BX_SUPPORT_X86_64
+        BxOpcodesTable[BX_IA_TZCNT_GqEq] = BxOpcodesTable[BX_IA_BSF_GqEq];
+#endif
+    }
+
+    // handle lock MOV CR0 AMD extension
+    if (BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_ALT_MOV_CR8)) {
+        BxOpcodesTable[BX_IA_MOV_CR0Rd].opflags |= BX_LOCKABLE;
+        BxOpcodesTable[BX_IA_MOV_RdCR0].opflags |= BX_LOCKABLE;
+#if BX_SUPPORT_X86_64
+        BxOpcodesTable[BX_IA_MOV_CR0Rq].opflags |= BX_LOCKABLE;
+        BxOpcodesTable[BX_IA_MOV_RqCR0].opflags |= BX_LOCKABLE;
+#endif
+    }
+
+#if BX_SUPPORT_EVEX
+    // EVEX extensions for SM4 require AVX10_2
+    if (!BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_SM4) || !BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_AVX10_2)) {
+        BxOpcodesTable[BX_IA_EVEX_VSM4KEY4_VdqHdqWdq].execute1 = &BX_CPU_C::BxError;
+        BxOpcodesTable[BX_IA_EVEX_VSM4KEY4_VdqHdqWdq].opflags = 0;   // won't allow this new #UD opcode to check prepare_EVEX
+
+        BxOpcodesTable[BX_IA_EVEX_VSM4RNDS4_VdqHdqWdq].execute1 = &BX_CPU_C::BxError;
+        BxOpcodesTable[BX_IA_EVEX_VSM4RNDS4_VdqHdqWdq].opflags = 0;  // won't allow this new #UD opcode to check prepare_EVEX
+    }
+#endif
+}
+
+#endif
+
+const char* get_bx_opcode_name(Bit16u ia_opcode)
+{
+    static const char* BxOpcodeNamesTable[BX_IA_LAST] =
+    {
+  #define bx_define_opcode(a, b, c, d, e, f, s1, s2, s3, s4, g) #a,
+  #include "ia_opcodes.def"
+    };
+#undef  bx_define_opcode
+
+    return (ia_opcode < BX_IA_LAST) ? BxOpcodeNamesTable[ia_opcode] : 0;
+}
+
+const char* get_intel_disasm_opcode_name(Bit16u ia_opcode)
+{
+    static const char* BxOpcodeNamesTable[BX_IA_LAST] =
+    {
+  #define bx_define_opcode(a, b, c, d, e, f, s1, s2, s3, s4, g) b,
+  #include "ia_opcodes.def"
+    };
+#undef  bx_define_opcode
+
+    return (ia_opcode < BX_IA_LAST) ? BxOpcodeNamesTable[ia_opcode] : 0;
+}
+
+const char* get_gas_disasm_opcode_name(Bit16u ia_opcode)
+{
+    static const char* BxOpcodeNamesTable[BX_IA_LAST] =
+    {
+  #define bx_define_opcode(a, b, c, d, e, f, s1, s2, s3, s4, g) c,
+  #include "ia_opcodes.def"
+    };
+#undef  bx_define_opcode
+
+    return (ia_opcode < BX_IA_LAST) ? BxOpcodeNamesTable[ia_opcode] : 0;
+}

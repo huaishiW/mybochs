@@ -6,3 +6,7 @@ x64/
 *.exe
 *.log
 *.tlog
+*.obj
+*.ilk
+*.idb
+*.pdb

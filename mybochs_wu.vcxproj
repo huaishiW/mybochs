@@ -123,18 +123,22 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="fetchdecode32.cpp" />
     <ClCompile Include="icache.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="pc_system.cpp" />
     <ClCompile Include="wucpu.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="bf16.h" />
     <ClInclude Include="bochs.h" />
     <ClInclude Include="bswap.h" />
     <ClInclude Include="config.h" />
     <ClInclude Include="cpustats.h" />
     <ClInclude Include="decoder.h" />
+    <ClInclude Include="descriptor.h" />
     <ClInclude Include="features.h" />
+    <ClInclude Include="fetchdecode.h" />
     <ClInclude Include="ia_opcodes.h" />
     <ClInclude Include="icache.h" />
     <ClInclude Include="instr.h" />
@@ -143,8 +147,21 @@
     <ClInclude Include="osdep.h" />
     <ClInclude Include="pc_system.h" />
     <ClInclude Include="setjmp.h" />
+    <ClInclude Include="simd_bf16.h" />
+    <ClInclude Include="simd_compare.h" />
+    <ClInclude Include="simd_int.h" />
+    <ClInclude Include="simd_pfp.h" />
+    <ClInclude Include="simd_vnni.h" />
+    <ClInclude Include="softfloat-extra.h" />
+    <ClInclude Include="softfloat.h" />
+    <ClInclude Include="softfloat_types.h" />
     <ClInclude Include="tlb.h" />
     <ClInclude Include="wucpu.h" />
+    <ClInclude Include="xmm.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ia_opcodes.def" />
+    <None Include="ia_opcodes_evex.def" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

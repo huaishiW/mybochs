@@ -1,6 +1,10 @@
 #include "bochs.h"
 #include "wucpu.h"
 
+#include "cpustats.h"
+#include "ia_opcodes.h"
+
+extern int fetchDecode32(const Bit8u* fetchPtr, bool is_32, bxInstruction_c* i, unsigned remainingInPage);
 
 bxICacheEntry_c* BX_CPU_C::serveICacheMiss(Bit32u eipBiased, bx_phy_address pAddr)
 {
@@ -35,12 +39,13 @@ bxICacheEntry_c* BX_CPU_C::serveICacheMiss(Bit32u eipBiased, bx_phy_address pAdd
         BX_MAX_TRACE_LENGTH;
    // if (bx_dbg.debugger_active)
       //  quantum = 1;
-#if 0 // 注释，先不用
+#if 1 // 注释，先不用
     for (unsigned n = 0; n < quantum; n++)
     {
 #if BX_SUPPORT_X86_64
         if (BX_CPU_THIS_PTR cpu_mode == BX_MODE_LONG_64)
-            ret = fetchDecode64(fetchPtr, i, remainingInPage);
+            ;
+     //注释       ret = fetchDecode64(fetchPtr, i, remainingInPage);
         else
 #endif
             ret = fetchDecode32(fetchPtr, BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].cache.u.segment.d_b, i, remainingInPage);

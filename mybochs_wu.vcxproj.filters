@@ -27,6 +27,9 @@
     <ClCompile Include="pc_system.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="fetchdecode32.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="wucpu.h">
@@ -77,5 +80,49 @@
     <ClInclude Include="cpustats.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="descriptor.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="fetchdecode.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="xmm.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="softfloat_types.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="softfloat.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="simd_int.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="simd_pfp.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="simd_compare.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="simd_vnni.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="simd_bf16.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="bf16.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="softfloat-extra.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ia_opcodes.def">
+      <Filter>源文件</Filter>
+    </None>
+    <None Include="ia_opcodes_evex.def">
+      <Filter>源文件</Filter>
+    </None>
   </ItemGroup>
 </Project>
