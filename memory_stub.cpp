@@ -1,0 +1,372 @@
+/////////////////////////////////////////////////////////////////////////
+// $Id$
+/////////////////////////////////////////////////////////////////////////
+//
+//  Copyright (C) 2023  The Bochs Project
+//
+//  This library is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU Lesser General Public
+//  License as published by the Free Software Foundation; either
+//  version 2 of the License, or (at your option) any later version.
+//
+//  This library is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+//  Lesser General Public License for more details.
+//
+//  You should have received a copy of the GNU Lesser General Public
+//  License along with this library; if not, write to the Free Software
+//  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
+//
+/////////////////////////////////////////////////////////////////////////
+
+#include "bochs.h"
+#include "pc_system.h"
+#include "wucpu.h"
+#include "memory-bochs.h"
+#define LOG_THIS BX_MEM(0)->
+
+// block size must be power of two
+BX_CPP_INLINE bool is_power_of_2(Bit64u x)
+{
+    return (x & (x - 1)) == 0;
+}
+
+// alignment of memory vector, must be a power of 2
+#define BX_MEM_VECTOR_ALIGN 4096
+
+#if BX_LARGE_RAMFILE
+Bit8u* const BX_MEMORY_STUB_C::swapped_out = ((Bit8u*)NULL - sizeof(Bit8u));
+#endif
+
+////////////////////////////////////////////////////////////////////////////////////////////////
+// MEMORY_STUB class implements RAM vector only
+
+BX_MEMORY_STUB_C::BX_MEMORY_STUB_C()
+{
+//logio.h    put("memory", "MEM0");
+
+    vector = NULL;
+    actual_vector = NULL;
+    blocks = NULL;
+    rom = NULL;
+    bogus = NULL;
+    len = 0;
+    used_blocks = 0;
+    allocated = 0;
+
+#if BX_LARGE_RAMFILE
+    next_swapout_idx = 0;
+    overflow_file = NULL;
+#endif
+}
+
+BX_MEMORY_STUB_C::~BX_MEMORY_STUB_C()
+{
+#if BX_LARGE_RAMFILE
+    if (overflow_file)
+        fclose(BX_MEM_THIS overflow_file);
+#endif
+
+    cleanup_memory();
+}
+
+void BX_MEMORY_STUB_C::allocate_block(Bit32u block)
+{
+    const Bit32u max_blocks = (Bit32u)(BX_MEM_THIS allocated / BX_MEM_THIS block_size);
+
+#if BX_LARGE_RAMFILE
+    /*
+     * Match block to vector address
+     * First, see if there is any spare host memory blocks we can still freely allocate
+     */
+    if (BX_MEM_THIS used_blocks >= max_blocks) {
+        Bit32u original_replacement_block = BX_MEM_THIS next_swapout_idx;
+        // Find a block to replace
+        bool used_for_tlb;
+        Bit8u* buffer;
+        do {
+            do {
+                // Wrap if necessary
+                if (++(BX_MEM_THIS next_swapout_idx) == ((BX_MEM_THIS len) / BX_MEM_THIS block_size))
+                    BX_MEM_THIS next_swapout_idx = 0;
+//同下                if (BX_MEM_THIS next_swapout_idx == original_replacement_block)
+//panic                    BX_PANIC(("FATAL ERROR: Insufficient working RAM, all blocks are currently used for TLB entries!"));
+                buffer = BX_MEM_THIS blocks[BX_MEM_THIS next_swapout_idx];
+            } while ((!buffer) || (buffer == BX_MEMORY_STUB_C::swapped_out));
+
+            used_for_tlb = false;
+            // tlb buffer check loop
+            const Bit8u* buffer_end = buffer + BX_MEM_THIS block_size;
+            // Don't replace it if any CPU is using it as a TLB entry
+            for (int i = 0; i < BX_SMP_PROCESSORS && !used_for_tlb; i++)
+                used_for_tlb = BX_CPU(i)->check_addr_in_tlb_buffers(buffer, buffer_end);
+        } while (used_for_tlb);
+        // Flush the block to be replaced
+        bx_phy_address address = bx_phy_address(BX_MEM_THIS next_swapout_idx) * BX_MEM_THIS block_size;
+        // Create overflow file if it does not currently exist.
+        if (!BX_MEM_THIS overflow_file) {
+//注释            BX_MEM_THIS overflow_file = tmpfile64();
+//同下            if (!BX_MEM_THIS overflow_file)
+//panic                BX_PANIC(("Unable to allocate memory overflow file"));
+        }
+        // Write swapped out block
+#if 0 //注释，fseeko64
+        if (fseeko64(BX_MEM_THIS overflow_file, address, SEEK_SET))
+            BX_PANIC(("FATAL ERROR: Could not seek to 0x" FMT_PHY_ADDRX " in overflow file!", address));
+        if (1 != fwrite(BX_MEM_THIS blocks[BX_MEM_THIS next_swapout_idx], BX_MEM_THIS block_size, 1, BX_MEM_THIS overflow_file))
+            BX_PANIC(("FATAL ERROR: Could not write at 0x" FMT_PHY_ADDRX " in overflow file!", address));
+#endif
+        // Mark swapped out block
+        BX_MEM_THIS blocks[BX_MEM_THIS next_swapout_idx] = BX_MEMORY_STUB_C::swapped_out;
+        BX_MEM_THIS blocks[block] = buffer;
+        read_block(block);
+//debug        BX_DEBUG(("allocate_block: block=0x%x, replaced 0x%x", block, BX_MEM_THIS next_swapout_idx));
+    }
+    else {
+        BX_MEM_THIS blocks[block] = BX_MEM_THIS vector + (BX_MEM_THIS used_blocks++ * BX_MEM_THIS block_size);
+//debug        BX_DEBUG(("allocate_block: block=0x%x used 0x%x of 0x%x",
+//同上            block, BX_MEM_THIS used_blocks, max_blocks));
+    }
+#else
+    // Legacy default allocator
+    if (BX_MEM_THIS used_blocks >= max_blocks) {
+        BX_PANIC(("FATAL ERROR: all available memory is already allocated !"));
+    }
+    else {
+        BX_MEM_THIS blocks[block] = BX_MEM_THIS vector + (BX_MEM_THIS used_blocks * BX_MEM_THIS block_size);
+        BX_MEM_THIS used_blocks++;
+    }
+    BX_DEBUG(("allocate_block: used_blocks=0x%x of 0x%x", BX_MEM_THIS used_blocks, max_blocks));
+#endif
+}
+
+
+Bit64u BX_MEMORY_STUB_C::get_memory_len(void)
+{
+    return (BX_MEM_THIS len);
+}
+
+Bit8u* BX_MEMORY_STUB_C::get_vector(bx_phy_address addr)
+{
+    Bit32u block = (Bit32u)(addr / BX_MEM_THIS block_size);
+#if (BX_LARGE_RAMFILE)
+    if (!BX_MEM_THIS blocks[block] || (BX_MEM_THIS blocks[block] == BX_MEM_THIS swapped_out))
+#else
+    if (!BX_MEM_THIS blocks[block])
+#endif
+        allocate_block(block);
+
+    return BX_MEM_THIS blocks[block] + (Bit32u)(addr & (BX_MEM_THIS block_size - 1));
+}
+
+
+void BX_MEMORY_STUB_C::writePhysicalPage(BX_CPU_C* cpu, bx_phy_address addr, unsigned len, void* data)
+{
+    Bit8u* data_ptr;
+    bx_phy_address a20addr = A20ADDR(addr);
+
+    // Note: accesses should always be contained within a single page
+    if ((addr >> 12) != ((addr + len - 1) >> 12)) {
+//panic        BX_PANIC(("writePhysicalPage: cross page access at address 0x" FMT_PHY_ADDRX ", len=%d", addr, len));
+    }
+
+#if BX_SUPPORT_MONITOR_MWAIT
+    BX_MEM_THIS check_monitor(a20addr, len);
+#endif
+
+    // all memory access fits in single 4K page
+    if (a20addr < BX_MEM_THIS len) {
+        // all of data is within limits of physical memory
+        if (len == 8) {
+            pageWriteStampTable.decWriteStamp(a20addr, 8);
+            WriteHostQWordToLittleEndian((Bit64u*)BX_MEM_THIS get_vector(a20addr), *(Bit64u*)data);
+            return;
+        }
+        if (len == 4) {
+            pageWriteStampTable.decWriteStamp(a20addr, 4);
+            WriteHostDWordToLittleEndian((Bit32u*)BX_MEM_THIS get_vector(a20addr), *(Bit32u*)data);
+            return;
+        }
+        if (len == 2) {
+            pageWriteStampTable.decWriteStamp(a20addr, 2);
+            WriteHostWordToLittleEndian((Bit16u*)BX_MEM_THIS get_vector(a20addr), *(Bit16u*)data);
+            return;
+        }
+        if (len == 1) {
+            pageWriteStampTable.decWriteStamp(a20addr, 1);
+            *(BX_MEM_THIS get_vector(a20addr)) = *(Bit8u*)data;
+            return;
+        }
+        // len == other, just fall thru to special cases handling
+
+#ifdef BX_LITTLE_ENDIAN
+        data_ptr = (Bit8u*)data;
+#else // BX_BIG_ENDIAN
+        data_ptr = (Bit8u*)data + (len - 1);
+#endif
+
+        while (1) {
+            // Write in chunks of 8 bytes if we can
+            if ((len & 7) == 0) {
+                pageWriteStampTable.decWriteStamp(a20addr, 8);
+                WriteHostQWordToLittleEndian((Bit64u*)BX_MEM_THIS get_vector(a20addr), *(Bit64u*)data_ptr);
+                len -= 8;
+                a20addr += 8;
+#ifdef BX_LITTLE_ENDIAN
+                data_ptr += 8;
+#else
+                data_ptr -= 8;
+#endif
+                if (len == 0) return;
+            }
+            else {
+                pageWriteStampTable.decWriteStamp(a20addr, 1);
+                *(BX_MEM_THIS get_vector(a20addr)) = *data_ptr;
+                if (len == 1) return;
+                len--;
+                a20addr++;
+#ifdef BX_LITTLE_ENDIAN
+                data_ptr++;
+#else // BX_BIG_ENDIAN
+                data_ptr--;
+#endif
+            }
+        }
+
+        pageWriteStampTable.decWriteStamp(a20addr);
+
+    }
+    else {
+        // access outside limits of physical memory, ignore
+//debug        BX_DEBUG(("Write outside the limits of physical memory (0x" FMT_PHY_ADDRX ") (ignore)", a20addr));
+    }
+}
+
+void BX_MEMORY_STUB_C::readPhysicalPage(BX_CPU_C* cpu, bx_phy_address addr, unsigned len, void* data)
+{
+    Bit8u* data_ptr;
+    bx_phy_address a20addr = A20ADDR(addr);
+
+    // Note: accesses should always be contained within a single page
+    if ((addr >> 12) != ((addr + len - 1) >> 12)) {
+//panic        BX_PANIC(("readPhysicalPage: cross page access at address 0x" FMT_PHY_ADDRX ", len=%d", addr, len));
+    }
+
+    if (a20addr < BX_MEM_THIS len) {
+        if (len == 8) {
+            *(Bit64u*)data = ReadHostQWordFromLittleEndian((Bit64u*)BX_MEM_THIS get_vector(a20addr));
+            return;
+        }
+        if (len == 4) {
+            *(Bit32u*)data = ReadHostDWordFromLittleEndian((Bit32u*)BX_MEM_THIS get_vector(a20addr));
+            return;
+        }
+        if (len == 2) {
+            *(Bit16u*)data = ReadHostWordFromLittleEndian((Bit16u*)BX_MEM_THIS get_vector(a20addr));
+            return;
+        }
+        if (len == 1) {
+            *(Bit8u*)data = *(BX_MEM_THIS get_vector(a20addr));
+            return;
+        }
+        // len == other case can just fall thru to special cases handling
+
+#ifdef BX_LITTLE_ENDIAN
+        data_ptr = (Bit8u*)data;
+#else // BX_BIG_ENDIAN
+        data_ptr = (Bit8u*)data + (len - 1);
+#endif
+
+        // addr *not* in range 000A0000 .. 000FFFFF
+        while (1) {
+            // Read in chunks of 8 bytes if we can
+            if ((len & 7) == 0) {
+                *((Bit64u*)data_ptr) = ReadHostQWordFromLittleEndian((Bit64u*)BX_MEM_THIS get_vector(a20addr));
+                len -= 8;
+                a20addr += 8;
+#ifdef BX_LITTLE_ENDIAN
+                data_ptr += 8;
+#else
+                data_ptr -= 8;
+#endif
+
+                if (len == 0) return;
+            }
+            else {
+                *data_ptr = *(BX_MEM_THIS get_vector(a20addr));
+                if (len == 1) return;
+                len--;
+                a20addr++;
+#ifdef BX_LITTLE_ENDIAN
+                data_ptr++;
+#else // BX_BIG_ENDIAN
+                data_ptr--;
+#endif
+            }
+        }
+    }
+    else  // access outside limits of physical memory
+    {
+        // bogus memory
+        memset(data, 0xFF, len);
+    }
+}
+
+#if BX_SUPPORT_MONITOR_MWAIT
+
+//
+// MONITOR/MWAIT - x86arch way to optimize idle loops in CPU
+//
+
+bool BX_MEMORY_STUB_C::is_monitor(bx_phy_address begin_addr, unsigned len)
+{
+    for (int i = 0; i < BX_SMP_PROCESSORS; i++) {
+        if (BX_CPU(i)->is_monitor(begin_addr, len))
+            return true;
+    }
+
+    return false; // this is NOT monitored page
+}
+
+void BX_MEMORY_STUB_C::check_monitor(bx_phy_address begin_addr, unsigned len)
+{
+    for (int i = 0; i < BX_SMP_PROCESSORS; i++) {
+        BX_CPU(i)->check_monitor(begin_addr, len);
+    }
+}
+
+#endif
+
+void BX_MEMORY_STUB_C::cleanup_memory()
+{
+    if (BX_MEM_THIS vector != NULL) {
+        delete[] BX_MEM_THIS actual_vector;
+        BX_MEM_THIS actual_vector = NULL;
+        BX_MEM_THIS vector = NULL;
+        BX_MEM_THIS rom = NULL;
+        BX_MEM_THIS bogus = NULL;
+        delete[] BX_MEM_THIS blocks;
+        BX_MEM_THIS blocks = NULL;
+        BX_MEM_THIS used_blocks = 0;
+        BX_MEM_THIS allocated = 0;
+        BX_MEM_THIS len = 0;
+    }
+}
+
+#if BX_LARGE_RAMFILE
+void BX_MEMORY_STUB_C::read_block(Bit32u block)
+{
+    const Bit64u block_address = Bit64u(block) * BX_MEM_THIS block_size;
+#if 0 //注释
+    if (fseeko64(BX_MEM_THIS overflow_file, block_address, SEEK_SET))
+        BX_PANIC(("FATAL ERROR: Could not seek to 0x" FMT_LL "x in memory overflow file!", block_address));
+
+    // We could legitimately get an EOF condition if we are reading the last bit of memory.ram
+    if ((fread(BX_MEM_THIS blocks[block], BX_MEM_THIS block_size, 1, BX_MEM_THIS overflow_file) != 1) &&
+        (!feof(BX_MEM_THIS overflow_file)))
+        BX_PANIC(("FATAL ERROR: Could not read from 0x" FMT_LL "x in memory overflow file!", block_address));
+#endif
+}
+#endif
+

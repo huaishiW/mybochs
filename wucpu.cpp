@@ -1,6 +1,30 @@
+/////////////////////////////////////////////////////////////////////////
+// $Id$
+/////////////////////////////////////////////////////////////////////////
+//
+//  Copyright (C) 2001-2018  The Bochs Project
+//
+//  This library is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU Lesser General Public
+//  License as published by the Free Software Foundation; either
+//  version 2 of the License, or (at your option) any later version.
+//
+//  This library is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+//  Lesser General Public License for more details.
+//
+//  You should have received a copy of the GNU Lesser General Public
+//  License along with this library; if not, write to the Free Software
+//  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA B 02110-1301 USA
+/////////////////////////////////////////////////////////////////////////
+
+#define NEED_CPU_REG_SHORTCUTS 1
 #include "bochs.h"
 #include "wucpu.h"
+#define LOG_THIS BX_CPU_THIS_PTR
 
+#include "memory-bochs.h"
 #include "pc_system.h"
 #include "cpustats.h"
 
@@ -174,4 +198,118 @@ bxICacheEntry_c* BX_CPU_C::getICacheEntry(void)
 #endif
 
     return entry;
+}
+
+void BX_CPU_C::prefetch(void)
+{
+    bx_address laddr;
+    unsigned pageOffset;
+
+    INC_ICACHE_STAT(iCachePrefetch);
+
+#if BX_SUPPORT_X86_64
+    //if (long64_mode()) {
+    if(0){ //×Ô¼º¸ÄµÄ
+        if (!IsCanonicalAccess(RIP, BX_EXECUTE, USER_PL)) {
+//            BX_ERROR(("prefetch: #GP(0): RIP crossed canonical boundary"));
+//×¢ÊÍ£¬exception            exception(BX_GP_EXCEPTION, 0);
+        }
+
+        // linear address is equal to RIP in 64-bit long mode
+        pageOffset = PAGE_OFFSET(EIP);
+        laddr = RIP;
+
+        // Calculate RIP at the beginning of the page.
+        BX_CPU_THIS_PTR eipPageBias = pageOffset - RIP;
+        BX_CPU_THIS_PTR eipPageWindowSize = 4096;
+    }
+    else
+#endif
+    {
+
+#if BX_CPU_LEVEL >= 5
+        if (USER_PL && BX_CPU_THIS_PTR get_VIP() && BX_CPU_THIS_PTR get_VIF()) {
+            if (BX_CPU_THIS_PTR cr4.get_PVI() | (v8086_mode() && BX_CPU_THIS_PTR cr4.get_VME())) {
+//                BX_ERROR(("prefetch: inconsistent VME state"));
+//×¢ÊÍ                exception(BX_GP_EXCEPTION, 0);
+            }
+        }
+#endif
+
+//×¢ÊÍ        BX_CLEAR_64BIT_HIGH(BX_64BIT_REG_RIP); /* avoid 32-bit EIP wrap */
+        laddr = get_laddr32(BX_SEG_REG_CS, EIP);
+        pageOffset = PAGE_OFFSET(laddr);
+
+        // Calculate RIP at the beginning of the page.
+        BX_CPU_THIS_PTR eipPageBias = (bx_address)pageOffset - EIP;
+
+        Bit32u limit = BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].cache.u.segment.limit_scaled;
+        if (EIP > limit) {
+//            BX_ERROR(("prefetch: EIP [%08x] > CS.limit [%08x]", EIP, limit));
+//×¢ÊÍ£¬exception            exception(BX_GP_EXCEPTION, 0);
+        }
+
+        BX_CPU_THIS_PTR eipPageWindowSize = 4096;
+        if (limit + BX_CPU_THIS_PTR eipPageBias < 4096) {
+            BX_CPU_THIS_PTR eipPageWindowSize = (Bit32u)(limit + BX_CPU_THIS_PTR eipPageBias + 1);
+        }
+    }
+
+#if BX_X86_DEBUGGER
+    if (hwbreakpoint_check(laddr, BX_HWDebugInstruction, BX_HWDebugInstruction)) {
+        signal_event(BX_EVENT_CODE_BREAKPOINT_ASSIST);
+        if (!interrupts_inhibited(BX_INHIBIT_DEBUG)) {
+            // The next instruction could already hit a code breakpoint but
+            // async_event won't take effect immediatelly.
+            // Check if the next executing instruction hits code breakpoint
+
+            // check only if not fetching page cross instruction
+            // this check is 32-bit wrap safe as well
+            if (EIP == (Bit32u)BX_CPU_THIS_PTR prev_rip) {
+                Bit32u dr6_bits = code_breakpoint_match(laddr);
+                if (dr6_bits & BX_DEBUG_TRAP_HIT) {
+//                    BX_ERROR(("#DB: x86 code breakpoint caught"));
+                    BX_CPU_THIS_PTR debug_trap |= dr6_bits;
+                    exception(BX_DB_EXCEPTION, 0);
+                }
+            }
+        }
+    }
+    else {
+        clear_event(BX_EVENT_CODE_BREAKPOINT_ASSIST);
+    }
+#endif
+
+    BX_CPU_THIS_PTR clear_RF();
+
+    bx_address lpf = LPFOf(laddr);
+    bx_TLB_entry* tlbEntry = BX_ITLB_ENTRY_OF(laddr);
+    Bit8u* fetchPtr = 0;
+
+    if ((tlbEntry->lpf == lpf) && (tlbEntry->accessBits & (1 << unsigned(USER_PL))) != 0) {
+        BX_CPU_THIS_PTR pAddrFetchPage = tlbEntry->ppf;
+        fetchPtr = (Bit8u*)tlbEntry->hostPageAddr;
+    }
+    else {
+        bx_phy_address pAddr = translate_linear(tlbEntry, laddr, USER_PL, BX_EXECUTE);
+        BX_CPU_THIS_PTR pAddrFetchPage = PPFOf(pAddr);
+    }
+
+    if (fetchPtr) {
+        BX_CPU_THIS_PTR eipFetchPtr = fetchPtr;
+    }
+    else {
+        BX_CPU_THIS_PTR eipFetchPtr = (const Bit8u*)getHostMemAddr(BX_CPU_THIS_PTR pAddrFetchPage, BX_EXECUTE);
+
+        // Sanity checks
+        if (!BX_CPU_THIS_PTR eipFetchPtr) {
+            bx_phy_address pAddr = BX_CPU_THIS_PTR pAddrFetchPage + pageOffset;
+            if (pAddr >= BX_MEM(0)->get_memory_len()) {
+//                BX_PANIC(("prefetch: running in bogus memory, pAddr=0x" FMT_PHY_ADDRX, pAddr));
+            }
+            else {
+//                BX_PANIC(("prefetch: getHostMemAddr vetoed direct read, pAddr=0x" FMT_PHY_ADDRX, pAddr));
+            }
+        }
+    }
 }

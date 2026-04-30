@@ -39,15 +39,42 @@
     <ClCompile Include="fetchdecode_opmap_avx.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="paging.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="apic.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="event.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="segment_ctrl_pro.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="proc_ctrl.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="access.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="memory_stub.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="misc_mem.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="mwaitcpp.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="memory.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="wucpu.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="config.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="setjmp.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="bochs.h">
@@ -132,6 +159,18 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="fetchdecode_x87.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="crregs.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="memory-bochs.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="apic.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="scalar_arith.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

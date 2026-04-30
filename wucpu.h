@@ -1,131 +1,88 @@
-#pragma once
+/////////////////////////////////////////////////////////////////////////
+// $Id$
+/////////////////////////////////////////////////////////////////////////
+//
+//  Copyright (C) 2001-2024  The Bochs Project
+//
+//  This library is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU Lesser General Public
+//  License as published by the Free Software Foundation; either
+//  version 2 of the License, or (at your option) any later version.
+//
+//  This library is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+//  Lesser General Public License for more details.
+//
+//  You should have received a copy of the GNU Lesser General Public
+//  License along with this library; if not, write to the Free Software
+//  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA B 02110-1301 USA
+/////////////////////////////////////////////////////////////////////////
+
+#ifndef BX_CPU_H
+#define BX_CPU_H
 
 #include <setjmp.h>
 
 #include "decoder.h"
 #include "instrument.h"
-#include "instr.h"
 
-#include "descriptor.h"
-#include "tlb.h"
-#include "icache.h"
+const Bit64u BX_PHY_ADDRESS_MASK = ((((Bit64u)(1)) << BX_PHY_ADDRESS_WIDTH) - 1);
+
+const Bit64u BX_PHY_ADDRESS_RESERVED_BITS = (~BX_PHY_ADDRESS_MASK);
 
 extern void qwq();
 
-enum BX_Exception {
-    BX_DE_EXCEPTION = 0, // Divide Error (fault)
-    BX_DB_EXCEPTION = 1, // Debug (fault/trap)
-    BX_BP_EXCEPTION = 3, // Breakpoint (trap)
-    BX_OF_EXCEPTION = 4, // Overflow (trap)
-    BX_BR_EXCEPTION = 5, // BOUND (fault)
-    BX_UD_EXCEPTION = 6,
-    BX_NM_EXCEPTION = 7,
-    BX_DF_EXCEPTION = 8,
-    BX_TS_EXCEPTION = 10,
-    BX_NP_EXCEPTION = 11,
-    BX_SS_EXCEPTION = 12,
-    BX_GP_EXCEPTION = 13,
-    BX_PF_EXCEPTION = 14,
-    BX_MF_EXCEPTION = 16,
-    BX_AC_EXCEPTION = 17,
-    BX_MC_EXCEPTION = 18,
-    BX_XM_EXCEPTION = 19,
-    BX_VE_EXCEPTION = 20,
-    BX_CP_EXCEPTION = 21, // Control Protection (fault)
-    BX_SX_EXCEPTION = 30  // SVM Security Exception (fault)
-};
+#if defined(NEED_CPU_REG_SHORTCUTS)
 
-enum BxCpuMode {
-    BX_MODE_IA32_REAL = 0,        // CR0.PE=0                |
-    BX_MODE_IA32_V8086 = 1,       // CR0.PE=1, EFLAGS.VM=1   | EFER.LMA=0
-    BX_MODE_IA32_PROTECTED = 2,   // CR0.PE=1, EFLAGS.VM=0   |
-    BX_MODE_LONG_COMPAT = 3,      // EFER.LMA = 1, CR0.PE=1, CS.L=0
-    BX_MODE_LONG_64 = 4           // EFER.LMA = 1, CR0.PE=1, CS.L=1
-};
+/* WARNING:
+   Only BX_CPU_C member functions can use these shortcuts safely!
+   Functions that use the shortcuts outside of BX_CPU_C might work
+   when BX_USE_CPU_SMF=1 but will fail when BX_USE_CPU_SMF=0
+   (for example in SMP mode).
+*/
 
-class BX_CPU_C;
-class BX_MEM_C;
-class bxInstruction_c;
-class bx_local_apic_c;
-class AMX;
+// access to 8 bit general registers
+#define AL (BX_CPU_THIS_PTR gen_reg[0].word.byte.rl)
+#define CL (BX_CPU_THIS_PTR gen_reg[1].word.byte.rl)
+#define DL (BX_CPU_THIS_PTR gen_reg[2].word.byte.rl)
+#define BL (BX_CPU_THIS_PTR gen_reg[3].word.byte.rl)
+#define AH (BX_CPU_THIS_PTR gen_reg[0].word.byte.rh)
+#define CH (BX_CPU_THIS_PTR gen_reg[1].word.byte.rh)
+#define DH (BX_CPU_THIS_PTR gen_reg[2].word.byte.rh)
+#define BH (BX_CPU_THIS_PTR gen_reg[3].word.byte.rh)
 
-#if BX_USE_CPU_SMF == 0
-// normal member functions.  This can ONLY be used within BX_CPU_C classes.
-// Anyone on the outside should use the BX_CPU macro (defined in bochs.h)
-// instead.
-#  define BX_CPU_THIS_PTR  this->
-#  define BX_CPU_THIS      this
-#  define BX_SMF
-// with normal member functions, calling a member fn pointer looks like
-// object->*(fnptr)(arg, ...);
-// Since this is different from when SMF=1, encapsulate it in a macro.
-#  define BX_CPU_CALL_METHOD(func, args) \
-            (this->*((BxExecutePtr_tR) (func))) args
-#  define BX_CPU_CALL_REP_ITERATION(func, args) \
-            (this->*((BxRepIterationPtr_tR) (func))) args
-#else
-// static member functions.  With SMF, there is only one CPU by definition.
-#  define BX_CPU_THIS_PTR  BX_CPU(0)->
-#  define BX_CPU_THIS      BX_CPU(0)
-#  define BX_SMF           static
-#  define BX_CPU_CALL_METHOD(func, args) \
-            ((BxExecutePtr_tR) (func)) args
-#  define BX_CPU_CALL_REP_ITERATION(func, args) \
-            ((BxRepIterationPtr_tR) (func)) args
-#endif
+#define TMP8L (BX_CPU_THIS_PTR gen_reg[BX_TMP_REGISTER].word.byte.rl)
 
-#if BX_SUPPORT_SMP
-// multiprocessor simulation, we need an array of cpus and memories
-BOCHSAPI extern BX_CPU_C** bx_cpu_array;
-#else
-// single processor simulation, so there's one of everything
-BOCHSAPI extern BX_CPU_C   bx_cpu;
-#endif
+// access to 16 bit general registers
+#define AX (BX_CPU_THIS_PTR gen_reg[0].word.rx)
+#define CX (BX_CPU_THIS_PTR gen_reg[1].word.rx)
+#define DX (BX_CPU_THIS_PTR gen_reg[2].word.rx)
+#define BX (BX_CPU_THIS_PTR gen_reg[3].word.rx)
+#define SP (BX_CPU_THIS_PTR gen_reg[4].word.rx)
+#define BP (BX_CPU_THIS_PTR gen_reg[5].word.rx)
+#define SI (BX_CPU_THIS_PTR gen_reg[6].word.rx)
+#define DI (BX_CPU_THIS_PTR gen_reg[7].word.rx)
 
-#ifdef BX_BIG_ENDIAN
-typedef struct {
-    union {
-        struct {
-            Bit32u dword_filler;
-            Bit16u  word_filler;
-            union {
-                Bit16u rx;
-                struct {
-                    Bit8u rh;
-                    Bit8u rl;
-                } byte;
-            };
-        } word;
-        Bit64u rrx;
-        struct {
-            Bit32u hrx;  // hi 32 bits
-            Bit32u erx;  // lo 32 bits
-        } dword;
-    };
-} bx_gen_reg_t;
-#else
-typedef struct {
-    union {
-        struct {
-            union {
-                Bit16u rx;
-                struct {
-                    Bit8u rl;
-                    Bit8u rh;
-                } byte;
-            };
-            Bit16u  word_filler;
-            Bit32u dword_filler;
-        } word;
-        Bit64u rrx;
-        struct {
-            Bit32u erx;  // lo 32 bits
-            Bit32u hrx;  // hi 32 bits
-        } dword;
-    };
-} bx_gen_reg_t;
+// access to 16 bit instruction pointer
+#define IP (BX_CPU_THIS_PTR gen_reg[BX_16BIT_REG_IP].word.rx)
 
-#endif
+#define TMP16 (BX_CPU_THIS_PTR gen_reg[BX_TMP_REGISTER].word.rx)
+
+// accesss to 32 bit general registers
+#define EAX (BX_CPU_THIS_PTR gen_reg[0].dword.erx)
+#define ECX (BX_CPU_THIS_PTR gen_reg[1].dword.erx)
+#define EDX (BX_CPU_THIS_PTR gen_reg[2].dword.erx)
+#define EBX (BX_CPU_THIS_PTR gen_reg[3].dword.erx)
+#define ESP (BX_CPU_THIS_PTR gen_reg[4].dword.erx)
+#define EBP (BX_CPU_THIS_PTR gen_reg[5].dword.erx)
+#define ESI (BX_CPU_THIS_PTR gen_reg[6].dword.erx)
+#define EDI (BX_CPU_THIS_PTR gen_reg[7].dword.erx)
+
+// access to 32 bit instruction pointer
+#define EIP (BX_CPU_THIS_PTR gen_reg[BX_32BIT_REG_EIP].dword.erx)
+
+#define TMP32 (BX_CPU_THIS_PTR gen_reg[BX_TMP_REGISTER].dword.erx)
 
 #if BX_SUPPORT_X86_64
 
@@ -172,6 +129,533 @@ typedef struct {
 
 #endif // BX_SUPPORT_X86_64 == 0
 
+#define PREV_RIP (BX_CPU_THIS_PTR prev_rip)
+
+#if BX_SUPPORT_X86_64
+#define BX_READ_8BIT_REGx(index,extended)  ((((index) & 4) == 0 || (extended)) ? \
+  (BX_CPU_THIS_PTR gen_reg[index].word.byte.rl) : \
+  (BX_CPU_THIS_PTR gen_reg[(index)-4].word.byte.rh))
+#define BX_READ_64BIT_REG(index) (BX_CPU_THIS_PTR gen_reg[index].rrx)
+#define BX_READ_64BIT_REG_HIGH(index) (BX_CPU_THIS_PTR gen_reg[index].dword.hrx)
+#else
+#define BX_READ_8BIT_REG(index)  (((index) & 4) ? \
+  (BX_CPU_THIS_PTR gen_reg[(index)-4].word.byte.rh) : \
+  (BX_CPU_THIS_PTR gen_reg[index].word.byte.rl))
+#define BX_READ_8BIT_REGx(index,ext) BX_READ_8BIT_REG(index)
+#endif
+
+#define BX_READ_8BIT_REGL(index) (BX_CPU_THIS_PTR gen_reg[index].word.byte.rl)
+#define BX_READ_16BIT_REG(index) (BX_CPU_THIS_PTR gen_reg[index].word.rx)
+#define BX_READ_32BIT_REG(index) (BX_CPU_THIS_PTR gen_reg[index].dword.erx)
+
+#define BX_WRITE_8BIT_REGH(index, val) {\
+  BX_CPU_THIS_PTR gen_reg[index].word.byte.rh = val; \
+}
+
+#define BX_WRITE_16BIT_REG(index, val) {\
+  BX_CPU_THIS_PTR gen_reg[index].word.rx = val; \
+}
+
+#if BX_SUPPORT_X86_64
+
+#define BX_WRITE_8BIT_REGx(index, extended, val) {\
+  if (((index) & 4) == 0 || (extended)) \
+    BX_CPU_THIS_PTR gen_reg[index].word.byte.rl = val; \
+  else \
+    BX_CPU_THIS_PTR gen_reg[(index)-4].word.byte.rh = val; \
+}
+
+#define BX_WRITE_32BIT_REGZ(index, val) {\
+  BX_CPU_THIS_PTR gen_reg[index].rrx = (Bit32u) val; \
+}
+
+#define BX_WRITE_64BIT_REG(index, val) {\
+  BX_CPU_THIS_PTR gen_reg[index].rrx = val; \
+}
+#define BX_CLEAR_64BIT_HIGH(index) {\
+  BX_CPU_THIS_PTR gen_reg[index].dword.hrx = 0; \
+}
+
+#else
+
+#define BX_WRITE_8BIT_REG(index, val) {\
+  if ((index) & 4) \
+    BX_CPU_THIS_PTR gen_reg[(index)-4].word.byte.rh = val; \
+  else \
+    BX_CPU_THIS_PTR gen_reg[index].word.byte.rl = val; \
+}
+#define BX_WRITE_8BIT_REGx(index, ext, val) BX_WRITE_8BIT_REG(index, val)
+
+// For x86-32, I just pretend this one is like the macro above,
+// so common code can be used.
+#define BX_WRITE_32BIT_REGZ(index, val) {\
+  BX_CPU_THIS_PTR gen_reg[index].dword.erx = (Bit32u) val; \
+}
+
+#define BX_CLEAR_64BIT_HIGH(index)
+
+#endif
+
+#define CPL       (BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].selector.rpl)
+
+#define USER_PL   (BX_CPU_THIS_PTR user_pl) /* CPL == 3 */
+
+#if BX_SUPPORT_SMP
+#define BX_CPU_ID (BX_CPU_THIS_PTR bx_cpuid)
+#else
+#define BX_CPU_ID (0)
+#endif
+
+#if BX_SUPPORT_AVX
+
+#define BX_READ_8BIT_OPMASK(index)  (BX_CPU_THIS_PTR opmask[index].word.byte.rl)
+#define BX_READ_16BIT_OPMASK(index) (BX_CPU_THIS_PTR opmask[index].word.rx)
+#define BX_READ_32BIT_OPMASK(index) (BX_CPU_THIS_PTR opmask[index].dword.erx)
+#define BX_READ_OPMASK(index)       (BX_CPU_THIS_PTR opmask[index].rrx)
+
+#define BX_SCALAR_ELEMENT_MASK(index) ((index) == 0 || (BX_READ_32BIT_OPMASK(index) & 0x1))
+
+#define BX_WRITE_OPMASK(index, val_64) { \
+  BX_CPU_THIS_PTR opmask[index].rrx = val_64; \
+}
+
+BX_CPP_INLINE Bit64u CUT_OPMASK_TO(unsigned nelements) { return (BX_CONST64(1) << (nelements)) - 1; }
+
+#endif
+
+#endif  // defined(NEED_CPU_REG_SHORTCUTS)
+
+// <TAG-INSTRUMENTATION_COMMON-BEGIN>
+
+// possible types passed to BX_INSTR_TLB_CNTRL()
+enum BX_Instr_TLBControl {
+    BX_INSTR_MOV_CR0 = 10,
+    BX_INSTR_MOV_CR3 = 11,
+    BX_INSTR_MOV_CR4 = 12,
+    BX_INSTR_TASK_SWITCH = 13,
+    BX_INSTR_CONTEXT_SWITCH = 14,
+    BX_INSTR_INVLPG = 15,
+    BX_INSTR_INVEPT = 16,
+    BX_INSTR_INVVPID = 17,
+    BX_INSTR_INVPCID = 18
+};
+
+// possible types passed to BX_INSTR_CACHE_CNTRL()
+enum BX_Instr_CacheControl {
+    BX_INSTR_INVD = 10,
+    BX_INSTR_WBINVD = 11
+};
+
+// possible types passed to BX_INSTR_FAR_BRANCH() and BX_INSTR_UCNEAR_BRANCH()
+enum BX_Instr_Branch {
+    BX_INSTR_IS_JMP = 10,
+    BX_INSTR_IS_JMP_INDIRECT = 11,
+    BX_INSTR_IS_CALL = 12,
+    BX_INSTR_IS_CALL_INDIRECT = 13,
+    BX_INSTR_IS_RET = 14,
+    BX_INSTR_IS_IRET = 15,
+    BX_INSTR_IS_INT = 16,
+    BX_INSTR_IS_SYSCALL = 17,
+    BX_INSTR_IS_SYSRET = 18,
+    BX_INSTR_IS_SYSENTER = 19,
+    BX_INSTR_IS_SYSEXIT = 20,
+    BX_INSTR_IS_UIRET = 21
+};
+
+// possible types passed to BX_INSTR_PREFETCH_HINT()
+enum BX_Instr_PrefetchHINT {
+    BX_INSTR_PREFETCH_NTA = 0,
+    BX_INSTR_PREFETCH_T0 = 1,
+    BX_INSTR_PREFETCH_T1 = 2,
+    BX_INSTR_PREFETCH_T2 = 3
+};
+
+// <TAG-INSTRUMENTATION_COMMON-END>
+
+// passed to internal debugger together with BX_READ/BX_WRITE/BX_EXECUTE/BX_RW
+enum AccessReason {
+    BX_ACCESS_REASON_NOT_SPECIFIED = 0,
+    BX_PDPTR0_ACCESS = 1,
+    BX_PDPTR1_ACCESS,
+    BX_PDPTR2_ACCESS,
+    BX_PDPTR3_ACCESS,
+    BX_NESTED_PDPTR0_ACCESS,
+    BX_NESTED_PDPTR1_ACCESS,
+    BX_NESTED_PDPTR2_ACCESS,
+    BX_NESTED_PDPTR3_ACCESS,
+    BX_PTE_ACCESS,
+    BX_PDE_ACCESS,
+    BX_PDTE_ACCESS,
+    BX_PML4E_ACCESS,
+    BX_PML5E_ACCESS,
+    BX_NESTED_PTE_ACCESS,
+    BX_NESTED_PDE_ACCESS,
+    BX_NESTED_PDTE_ACCESS,
+    BX_NESTED_PML4E_ACCESS,
+    BX_NESTED_PML5E_ACCESS,
+    BX_EPT_PTE_ACCESS,
+    BX_EPT_PDE_ACCESS,
+    BX_EPT_PDTE_ACCESS,
+    BX_EPT_PML4E_ACCESS,
+    BX_EPT_PML5E_ACCESS, // place holder
+    BX_EPT_SPP_PTE_ACCESS,
+    BX_EPT_SPP_PDE_ACCESS,
+    BX_EPT_SPP_PDTE_ACCESS,
+    BX_EPT_SPP_PML4E_ACCESS,
+    BX_VMCS_ACCESS,
+    BX_SHADOW_VMCS_ACCESS,
+    BX_MSR_BITMAP_ACCESS,
+    BX_IO_BITMAP_ACCESS,
+    BX_VMREAD_BITMAP_ACCESS,
+    BX_VMWRITE_BITMAP_ACCESS,
+    BX_VMX_LOAD_MSR_ACCESS,
+    BX_VMX_STORE_MSR_ACCESS,
+    BX_VMX_VAPIC_ACCESS,
+    BX_VMX_PML_WRITE,
+    BX_VMX_PID,
+    BX_SMRAM_ACCESS
+};
+
+enum BX_Exception {
+    BX_DE_EXCEPTION = 0, // Divide Error (fault)
+    BX_DB_EXCEPTION = 1, // Debug (fault/trap)
+    BX_BP_EXCEPTION = 3, // Breakpoint (trap)
+    BX_OF_EXCEPTION = 4, // Overflow (trap)
+    BX_BR_EXCEPTION = 5, // BOUND (fault)
+    BX_UD_EXCEPTION = 6,
+    BX_NM_EXCEPTION = 7,
+    BX_DF_EXCEPTION = 8,
+    BX_TS_EXCEPTION = 10,
+    BX_NP_EXCEPTION = 11,
+    BX_SS_EXCEPTION = 12,
+    BX_GP_EXCEPTION = 13,
+    BX_PF_EXCEPTION = 14,
+    BX_MF_EXCEPTION = 16,
+    BX_AC_EXCEPTION = 17,
+    BX_MC_EXCEPTION = 18,
+    BX_XM_EXCEPTION = 19,
+    BX_VE_EXCEPTION = 20,
+    BX_CP_EXCEPTION = 21, // Control Protection (fault)
+    BX_SX_EXCEPTION = 30  // SVM Security Exception (fault)
+};
+
+enum CP_Exception_Error_Code {
+    BX_CP_NEAR_RET = 1,
+    BX_CP_FAR_RET_IRET = 2,
+    BX_CP_ENDBRANCH = 3,
+    BX_CP_RSTORSSP = 4,
+    BX_CP_SETSSBSY = 5
+};
+
+const unsigned BX_CPU_HANDLED_EXCEPTIONS = 32;
+
+enum ExceptionClass {
+    BX_EXCEPTION_CLASS_TRAP = 0,
+    BX_EXCEPTION_CLASS_FAULT = 1,
+    BX_EXCEPTION_CLASS_ABORT = 2
+};
+
+enum BxCpuMode {
+    BX_MODE_IA32_REAL = 0,        // CR0.PE=0                |
+    BX_MODE_IA32_V8086 = 1,       // CR0.PE=1, EFLAGS.VM=1   | EFER.LMA=0
+    BX_MODE_IA32_PROTECTED = 2,   // CR0.PE=1, EFLAGS.VM=0   |
+    BX_MODE_LONG_COMPAT = 3,      // EFER.LMA = 1, CR0.PE=1, CS.L=0
+    BX_MODE_LONG_64 = 4           // EFER.LMA = 1, CR0.PE=1, CS.L=1
+};
+
+const unsigned BX_MSR_MAX_INDEX = 0x1000;
+
+extern const char* cpu_mode_string(unsigned cpu_mode);
+
+#if BX_SUPPORT_X86_64
+BX_CPP_INLINE bool IsCanonicalToWidth(bx_address addr, unsigned LIN_ADDRESS_WIDTH)
+{
+    return ((Bit64u)((((Bit64s)(addr)) >> (LIN_ADDRESS_WIDTH - 1)) + 1) < 2);
+}
+
+BX_CPP_INLINE bool IsCanonical48(bx_address addr) { return IsCanonicalToWidth(addr, 48); }
+BX_CPP_INLINE bool IsCanonical57(bx_address addr) { return IsCanonicalToWidth(addr, 57); }
+#endif
+
+BX_CPP_INLINE bool IsValidPhyAddr(bx_phy_address addr)
+{
+    return ((addr & BX_PHY_ADDRESS_RESERVED_BITS) == 0);
+}
+
+BX_CPP_INLINE bool IsValidPageAlignedPhyAddr(bx_phy_address addr)
+{
+    return ((addr & (BX_PHY_ADDRESS_RESERVED_BITS | 0xfff)) == 0);
+}
+
+const Bit32u CACHE_LINE_SIZE = 64;
+
+class BX_CPU_C;
+class BX_MEM_C;
+class bxInstruction_c;
+class bx_local_apic_c;
+class AMX;
+
+#if BX_USE_CPU_SMF == 0
+// normal member functions.  This can ONLY be used within BX_CPU_C classes.
+// Anyone on the outside should use the BX_CPU macro (defined in bochs.h)
+// instead.
+#  define BX_CPU_THIS_PTR  this->
+#  define BX_CPU_THIS      this
+#  define BX_SMF
+// with normal member functions, calling a member fn pointer looks like
+// object->*(fnptr)(arg, ...);
+// Since this is different from when SMF=1, encapsulate it in a macro.
+#  define BX_CPU_CALL_METHOD(func, args) \
+            (this->*((BxExecutePtr_tR) (func))) args
+#  define BX_CPU_CALL_REP_ITERATION(func, args) \
+            (this->*((BxRepIterationPtr_tR) (func))) args
+#else
+// static member functions.  With SMF, there is only one CPU by definition.
+#  define BX_CPU_THIS_PTR  BX_CPU(0)->
+#  define BX_CPU_THIS      BX_CPU(0)
+#  define BX_SMF           static
+#  define BX_CPU_CALL_METHOD(func, args) \
+            ((BxExecutePtr_tR) (func)) args
+#  define BX_CPU_CALL_REP_ITERATION(func, args) \
+            ((BxRepIterationPtr_tR) (func)) args
+#endif
+
+#if BX_SUPPORT_SMP
+// multiprocessor simulation, we need an array of cpus and memories
+BOCHSAPI extern BX_CPU_C** bx_cpu_array;
+#else
+// single processor simulation, so there's one of everything
+BOCHSAPI extern BX_CPU_C   bx_cpu;
+#endif
+
+// notify internal debugger/instrumentation about memory access
+#define BX_NOTIFY_LIN_MEMORY_ACCESS(laddr, paddr, size, memtype, rw, dataptr) {              \
+  BX_INSTR_LIN_ACCESS(BX_CPU_ID, (laddr), (paddr), (size), (memtype), (rw));                 \
+  BX_DBG_LIN_MEMORY_ACCESS(BX_CPU_ID, (laddr), (paddr), (size), (memtype), (rw), (dataptr)); \
+}
+
+#define BX_NOTIFY_PHY_MEMORY_ACCESS(paddr, size, memtype, rw, why, dataptr) {              \
+  BX_INSTR_PHY_ACCESS(BX_CPU_ID, (paddr), (size), (memtype), (rw));                        \
+  BX_DBG_PHY_MEMORY_ACCESS(BX_CPU_ID, (paddr), (size), (memtype), (rw), (why), (dataptr)); \
+}
+
+// accessors for all eflags in bx_flags_reg_t
+// The macro is used once for each flag bit
+// Do not use for arithmetic flags !
+#define DECLARE_EFLAG_ACCESSOR(name,bitnum)                     \
+  BX_SMF BX_CPP_INLINE unsigned  get_##name ();                 \
+  BX_SMF BX_CPP_INLINE unsigned getB_##name ();                 \
+  BX_SMF BX_CPP_INLINE void assert_##name ();                   \
+  BX_SMF BX_CPP_INLINE void clear_##name ();                    \
+  BX_SMF BX_CPP_INLINE void set_##name (bool val);
+
+#define IMPLEMENT_EFLAG_ACCESSOR(name,bitnum)                   \
+  BX_CPP_INLINE unsigned BX_CPU_C::getB_##name () {             \
+    return 1 & (BX_CPU_THIS_PTR eflags >> bitnum);              \
+  }                                                             \
+  BX_CPP_INLINE unsigned BX_CPU_C::get_##name () {              \
+    return BX_CPU_THIS_PTR eflags & (1 << bitnum);              \
+  }
+
+#define IMPLEMENT_EFLAG_SET_ACCESSOR(name,bitnum)                   \
+  BX_CPP_INLINE void BX_CPU_C::assert_##name () {                   \
+    BX_CPU_THIS_PTR eflags |= (1<<bitnum);                          \
+  }                                                                 \
+  BX_CPP_INLINE void BX_CPU_C::clear_##name () {                    \
+    BX_CPU_THIS_PTR eflags &= ~(1<<bitnum);                         \
+  }                                                                 \
+  BX_CPP_INLINE void BX_CPU_C::set_##name (bool val) {              \
+    BX_CPU_THIS_PTR eflags =                                        \
+      (BX_CPU_THIS_PTR eflags&~(1<<bitnum))|(Bit32u(val)<<bitnum);   \
+  }
+
+#if BX_CPU_LEVEL >= 4
+
+#define IMPLEMENT_EFLAG_SET_ACCESSOR_AC(bitnum)                 \
+  BX_CPP_INLINE void BX_CPU_C::assert_AC() {                    \
+    BX_CPU_THIS_PTR eflags |= (1<<bitnum);                      \
+    handleAlignmentCheck();                                     \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::clear_AC() {                     \
+    BX_CPU_THIS_PTR eflags &= ~(1<<bitnum);                     \
+    handleAlignmentCheck();                                     \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::set_AC(bool val) {                   \
+    BX_CPU_THIS_PTR eflags =                                        \
+      (BX_CPU_THIS_PTR eflags&~(1<<bitnum))|(Bit32u(val)<<bitnum);  \
+    handleAlignmentCheck();                                         \
+  }
+
+#endif
+
+#define IMPLEMENT_EFLAG_SET_ACCESSOR_VM(bitnum)                 \
+  BX_CPP_INLINE void BX_CPU_C::assert_VM() {                    \
+    set_VM(1);                                                  \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::clear_VM() {                     \
+    set_VM(0);                                                  \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::set_VM(bool val) {               \
+    if (!long_mode()) {                                         \
+      BX_CPU_THIS_PTR eflags =                                  \
+        (BX_CPU_THIS_PTR eflags&~(1<<bitnum))|(Bit32u(val)<<bitnum);  \
+      handleCpuModeChange();                                    \
+    }                                                           \
+  }
+
+// need special handling when IF is set
+#define IMPLEMENT_EFLAG_SET_ACCESSOR_IF(bitnum)                 \
+  BX_CPP_INLINE void BX_CPU_C::assert_IF() {                    \
+    BX_CPU_THIS_PTR eflags |= (1<<bitnum);                      \
+    handleInterruptMaskChange();                                \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::clear_IF() {                     \
+    BX_CPU_THIS_PTR eflags &= ~(1<<bitnum);                     \
+    handleInterruptMaskChange();                                \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::set_IF(bool val) {               \
+    if (val) assert_IF();                                       \
+    else clear_IF();                                            \
+  }
+
+// assert async_event when TF is set
+#define IMPLEMENT_EFLAG_SET_ACCESSOR_TF(bitnum)                 \
+  BX_CPP_INLINE void BX_CPU_C::assert_TF() {                    \
+    BX_CPU_THIS_PTR async_event = 1;                            \
+    BX_CPU_THIS_PTR eflags |= (1<<bitnum);                      \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::clear_TF() {                     \
+    BX_CPU_THIS_PTR eflags &= ~(1<<bitnum);                     \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::set_TF(bool val) {                   \
+    if (val) BX_CPU_THIS_PTR async_event = 1;                       \
+    BX_CPU_THIS_PTR eflags =                                        \
+      (BX_CPU_THIS_PTR eflags&~(1<<bitnum))|(Bit32u(val)<<bitnum);  \
+  }
+
+// invalidate prefetch queue and call prefetch() when RF is set
+#define IMPLEMENT_EFLAG_SET_ACCESSOR_RF(bitnum)                 \
+  BX_CPP_INLINE void BX_CPU_C::assert_RF() {                    \
+    invalidate_prefetch_q();                                    \
+    BX_CPU_THIS_PTR eflags |= (1<<bitnum);                      \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::clear_RF() {                     \
+    BX_CPU_THIS_PTR eflags &= ~(1<<bitnum);                     \
+  }                                                             \
+  BX_CPP_INLINE void BX_CPU_C::set_RF(bool val) {                   \
+    if (val) invalidate_prefetch_q();                               \
+    BX_CPU_THIS_PTR eflags =                                        \
+      (BX_CPU_THIS_PTR eflags&~(1<<bitnum))|(Bit32u(val)<<bitnum);  \
+  }
+
+#define DECLARE_EFLAG_ACCESSOR_IOPL(bitnum)                     \
+  BX_SMF BX_CPP_INLINE void set_IOPL(Bit32u val);               \
+  BX_SMF BX_CPP_INLINE Bit32u  get_IOPL(void);
+
+#define IMPLEMENT_EFLAG_ACCESSOR_IOPL(bitnum)                   \
+  BX_CPP_INLINE void BX_CPU_C::set_IOPL(Bit32u val) {           \
+    BX_CPU_THIS_PTR eflags &= ~(3<<bitnum);                     \
+    BX_CPU_THIS_PTR eflags |= ((3&val) << bitnum);              \
+  }                                                             \
+  BX_CPP_INLINE Bit32u BX_CPU_C::get_IOPL() {                   \
+    return 3 & (BX_CPU_THIS_PTR eflags >> bitnum);              \
+  }
+
+#include "crregs.h"
+#include "descriptor.h"
+#include "instr.h"
+#include "tlb.h"
+#include "icache.h"
+
+// general purpose register
+#if BX_SUPPORT_X86_64
+
+#ifdef BX_BIG_ENDIAN
+typedef struct {
+    union {
+        struct {
+            Bit32u dword_filler;
+            Bit16u  word_filler;
+            union {
+                Bit16u rx;
+                struct {
+                    Bit8u rh;
+                    Bit8u rl;
+                } byte;
+            };
+        } word;
+        Bit64u rrx;
+        struct {
+            Bit32u hrx;  // hi 32 bits
+            Bit32u erx;  // lo 32 bits
+        } dword;
+    };
+} bx_gen_reg_t;
+#else
+typedef struct {
+    union {
+        struct {
+            union {
+                Bit16u rx;
+                struct {
+                    Bit8u rl;
+                    Bit8u rh;
+                } byte;
+            };
+            Bit16u  word_filler;
+            Bit32u dword_filler;
+        } word;
+        Bit64u rrx;
+        struct {
+            Bit32u erx;  // lo 32 bits
+            Bit32u hrx;  // hi 32 bits
+        } dword;
+    };
+} bx_gen_reg_t;
+
+#endif
+
+#else  // #if BX_SUPPORT_X86_64
+
+#ifdef BX_BIG_ENDIAN
+typedef struct {
+    union {
+        struct {
+            Bit32u erx;
+        } dword;
+        struct {
+            Bit16u word_filler;
+            union {
+                Bit16u rx;
+                struct {
+                    Bit8u rh;
+                    Bit8u rl;
+                } byte;
+            };
+        } word;
+    };
+} bx_gen_reg_t;
+#else
+typedef struct {
+    union {
+        struct {
+            Bit32u erx;
+        } dword;
+        struct {
+            union {
+                Bit16u rx;
+                struct {
+                    Bit8u rl;
+                    Bit8u rh;
+                } byte;
+            };
+            Bit16u word_filler;
+        } word;
+    };
+} bx_gen_reg_t;
+#endif
+#endif  // #if BX_SUPPORT_X86_64
+
 #include "xmm.h"
 
 struct softfloat_status_t;
@@ -189,10 +673,55 @@ typedef void (*xmm_pfp_2op_mask)(BxPackedXmmRegister* opdst, const BxPackedXmmRe
 typedef void (*xmm_pfp_3op)     (BxPackedXmmRegister* opdst, const BxPackedXmmRegister* op1, const BxPackedXmmRegister* op2, softfloat_status_t& status);
 typedef void (*xmm_pfp_3op_mask)(BxPackedXmmRegister* opdst, const BxPackedXmmRegister* op1, const BxPackedXmmRegister* op2, softfloat_status_t& status, Bit32u mask);
 
+enum monitor_armed_by {
+    BX_MONITOR_NOT_ARMED = 0,
+    BX_MONITOR_ARMED_BY_MONITOR,
+    BX_MONITOR_ARMED_BY_MONITORX,
+    BX_MONITOR_ARMED_BY_UMONITOR
+};
 
+#if BX_SUPPORT_MONITOR_MWAIT
+struct monitor_addr_t {
+
+    bx_phy_address monitor_addr;
+    unsigned armed_by;
+
+    monitor_addr_t() : monitor_addr(0xffffffff), armed_by(BX_MONITOR_NOT_ARMED) {}
+
+    BX_CPP_INLINE void arm(bx_phy_address addr, monitor_armed_by by) {
+        // align to cache line
+        monitor_addr = addr & ~((bx_phy_address)(CACHE_LINE_SIZE - 1));
+        armed_by = by;
+    }
+
+    BX_CPP_INLINE void reset_monitor(void) { armed_by = BX_MONITOR_NOT_ARMED; }
+
+    BX_CPP_INLINE void reset_umonitor(void) {
+        if (armed_by == BX_MONITOR_ARMED_BY_UMONITOR)
+            armed_by = BX_MONITOR_NOT_ARMED;
+    }
+
+    BX_CPP_INLINE void reset_monitorx(void) {
+        if (armed_by == BX_MONITOR_ARMED_BY_MONITORX)
+            armed_by = BX_MONITOR_NOT_ARMED;
+    }
+
+    BX_CPP_INLINE bool armed(void) const { return armed_by != BX_MONITOR_NOT_ARMED; }
+    BX_CPP_INLINE bool armed_by_monitor(void) const { return armed_by == BX_MONITOR_ARMED_BY_MONITOR; }
+    BX_CPP_INLINE bool armed_by_monitorx(void) const { return armed_by == BX_MONITOR_ARMED_BY_MONITORX; }
+    BX_CPP_INLINE bool armed_by_umonitor(void) const { return armed_by == BX_MONITOR_ARMED_BY_UMONITOR; }
+};
+#endif
+
+struct BX_SMM_State;
+struct BxOpcodeInfo_t;
+struct bx_cpu_statistics;
+class bx_cpuid_t;
 
 class BOCHSAPI BX_CPU_C {
-public:
+public: // for now...
+
+    unsigned bx_cpuid;
 
 #if 0 //注释，暂时用不上
 #if BX_CPU_LEVEL >= 4
@@ -205,25 +734,180 @@ public:
 #define BX_CPUID_SUPPORT_ISA_EXTENSION(feature) \
    (BX_CPU_THIS_PTR ia_extensions_bitmask[feature/32] & (1<<(feature%32)))
 
-    /* user segment register set */
-    bx_segment_reg_t  sregs[6];
-
     bx_address prev_rip;
     bx_address prev_rsp;
 
+    // General register set
+    // rax: accumulator
+    // rbx: base
+    // rcx: count
+    // rdx: data
+    // rbp: base pointer
+    // rsi: source index
+    // rdi: destination index
+    // esp: stack pointer
+    // r8..r15 x86-64 extended registers
+    // rip: instruction pointer
+    // ssp: shadow stack pointer
+    // tmp: temp register
+    // nil: null register
     bx_gen_reg_t gen_reg[BX_GENERAL_REGISTERS + 4]; //930
+
+    /* 31|30|29|28| 27|26|25|24| 23|22|21|20| 19|18|17|16
+     * ==|==|=====| ==|==|==|==| ==|==|==|==| ==|==|==|==
+     *  0| 0| 0| 0|  0| 0| 0| 0|  0| 0|ID|VP| VF|AC|VM|RF
+     *
+     * 15|14|13|12| 11|10| 9| 8|  7| 6| 5| 4|  3| 2| 1| 0
+     * ==|==|=====| ==|==|==|==| ==|==|==|==| ==|==|==|==
+     *  0|NT| IOPL| OF|DF|IF|TF| SF|ZF| 0|AF|  0|PF| 1|CF
+     */
+    Bit32u eflags; // Raw 32-bit value in x86 bit position.
+
+    // What events to inhibit at any given time.  Certain instructions
+// inhibit interrupts, some debug exceptions and single-step traps.
+    unsigned inhibit_mask;
+    Bit64u inhibit_icount;
+
+    /* user segment register set */
+    bx_segment_reg_t  sregs[6];
+
+    /* system segment registers */
+    bx_global_segment_reg_t gdtr; /* global descriptor table register */
+    bx_global_segment_reg_t idtr; /* interrupt descriptor table register */
+    bx_segment_reg_t        ldtr; /* local descriptor table register */
+    bx_segment_reg_t        tr;   /* task register */
+
+    /* debug registers DR0-DR7 */
+    bx_address dr[4]; /* DR0-DR3 */
+    bx_dr6_t   dr6;
+    bx_dr7_t   dr7;
+
+    /* Control registers */
+    bx_cr0_t   cr0;
+    bx_address cr2;
+    bx_address cr3;
+#if BX_CPU_LEVEL >= 5
+    bx_cr4_t   cr4;
+    Bit32u cr4_suppmask;
+#if BX_SUPPORT_X86_64
+    unsigned linaddr_width;
+#endif
+
+    bx_efer_t efer;
+    Bit32u efer_suppmask;
+#endif
 
     bool    speculative_rsp;
     Bit64u icount; //cpu.h 955
     Bit64u icount_last_sync;
 
+#if BX_SUPPORT_MONITOR_MWAIT
+    monitor_addr_t monitor;
+#endif
+
+    bool EXT; /* 1 if processing external interrupt or exception
+               * or if not related to current instruction,
+               * 0 if current CS:EIP caused exception */
+
+    enum CPU_Activity_State {
+        BX_ACTIVITY_STATE_ACTIVE = 0,
+        BX_ACTIVITY_STATE_HLT,
+        BX_ACTIVITY_STATE_SHUTDOWN,
+        BX_ACTIVITY_STATE_WAIT_FOR_SIPI,
+        BX_VMX_LAST_ACTIVITY_STATE = BX_ACTIVITY_STATE_WAIT_FOR_SIPI,
+        BX_ACTIVITY_STATE_MWAIT,
+        BX_ACTIVITY_STATE_MWAIT_IF
+    };
+
+    unsigned activity_state;
+
+#define BX_EVENT_NMI                          (1 <<  0)
+#define BX_EVENT_SMI                          (1 <<  1)
+#define BX_EVENT_INIT                         (1 <<  2)
+#define BX_EVENT_CODE_BREAKPOINT_ASSIST       (1 <<  3)
+#define BX_EVENT_VMX_MONITOR_TRAP_FLAG        (1 <<  4)
+#define BX_EVENT_VMX_PREEMPTION_TIMER_EXPIRED (1 <<  5)
+#define BX_EVENT_VMX_INTERRUPT_WINDOW_EXITING (1 <<  6)
+#define BX_EVENT_VMX_VIRTUAL_NMI              (1 <<  7)
+#define BX_EVENT_SVM_VIRQ_PENDING             (1 <<  8)
+#define BX_EVENT_PENDING_VMX_VIRTUAL_INTR     (1 <<  9)
+#define BX_EVENT_PENDING_INTR                 (1 << 10)
+#define BX_EVENT_PENDING_LAPIC_INTR           (1 << 11)
+#define BX_EVENT_PENDING_UINTR                (1 << 12)
+#define BX_EVENT_VMX_VTPR_UPDATE              (1 << 13)
+#define BX_EVENT_VMX_VEOI_UPDATE              (1 << 14)
+#define BX_EVENT_VMX_VIRTUAL_APIC_WRITE       (1 << 15)
     Bit32u  pending_event;
     Bit32u  event_mask;
     Bit32u  async_event; // keep 32-bit because of BX_ASYNC_EVENT_STOP_TRACE
 
+    BX_SMF BX_CPP_INLINE void signal_event(Bit32u event) {
+        BX_CPU_THIS_PTR pending_event |= event;
+        if (!is_masked_event(event)) BX_CPU_THIS_PTR async_event = 1;
+    }
+
+    BX_SMF BX_CPP_INLINE void clear_event(Bit32u event) {
+        BX_CPU_THIS_PTR pending_event &= ~event;
+    }
+
+    BX_SMF BX_CPP_INLINE void mask_event(Bit32u event) {
+        BX_CPU_THIS_PTR event_mask |= event;
+    }
+    BX_SMF BX_CPP_INLINE void unmask_event(Bit32u event) {
+        BX_CPU_THIS_PTR event_mask &= ~event;
+        if (is_pending(event)) BX_CPU_THIS_PTR async_event = 1;
+    }
+
+    BX_SMF BX_CPP_INLINE bool is_masked_event(Bit32u event) {
+        return (BX_CPU_THIS_PTR event_mask & event) != 0;
+    }
+
+    BX_SMF BX_CPP_INLINE bool is_pending(Bit32u event) {
+        return (BX_CPU_THIS_PTR pending_event & event) != 0;
+    }
+    BX_SMF BX_CPP_INLINE bool is_unmasked_event_pending(Bit32u event) {
+        return (BX_CPU_THIS_PTR pending_event & ~BX_CPU_THIS_PTR event_mask & event) != 0;
+    }
+
+    BX_SMF BX_CPP_INLINE Bit32u unmasked_events_pending(void) {
+        return (BX_CPU_THIS_PTR pending_event & ~BX_CPU_THIS_PTR event_mask);
+    }
+
+#define BX_ASYNC_EVENT_STOP_TRACE (1<<31)
+
     bool  in_smm;
     unsigned cpu_mode;
     bool  user_pl;
+
+#if BX_SUPPORT_APIC
+    bx_local_apic_c* lapic;
+#endif
+
+    Bit32u cpu_state_use_ok;       // format of BX_FETCH_MODE_*
+
+    BX_SMF void set_fpu_mmx_ok();
+    BX_SMF void clear_fpu_mmx_ok();
+    BX_SMF bool get_fpu_mmx_ok();
+
+    BX_SMF void set_sse_ok();
+    BX_SMF void clear_sse_ok();
+    BX_SMF bool get_sse_ok();
+
+    BX_SMF void set_avx_ok();
+    BX_SMF void clear_avx_ok();
+    BX_SMF bool get_avx_ok();
+
+    BX_SMF void set_opmask_ok();
+    BX_SMF void clear_opmask_ok();
+    BX_SMF bool get_opmask_ok();
+
+    BX_SMF void set_evex_ok();
+    BX_SMF void clear_evex_ok();
+    BX_SMF bool get_evex_ok();
+
+    BX_SMF void set_amx_ok();
+    BX_SMF void clear_amx_ok();
+    BX_SMF bool get_amx_ok();
 
     // 对于例外情况 for exceptions
     static jmp_buf jmp_buf_env;  //cpu.h 1252
@@ -244,12 +928,56 @@ public:
     Bit32u     espPageWindowSize;
     const Bit8u* espHostPtr;
     bx_phy_address pAddrStackPage; // Guest physical address of current stack page
+#if BX_SUPPORT_MEMTYPE
+    BxMemtype espPageMemtype;
+#endif
+#if BX_SUPPORT_SMP == 0
+    Bit32u espPageFineGranularityMapping;
+#endif
+
+#if BX_CPU_LEVEL >= 4 && BX_SUPPORT_ALIGNMENT_CHECK
+    unsigned alignment_check_mask;
+#endif
+
+    // statistics
+    bx_cpu_statistics* stats;
+
+#define BX_DTLB_SIZE 2048
+#define BX_ITLB_SIZE 1024
+    TLB<BX_DTLB_SIZE> DTLB BX_CPP_AlignN(32);
+    TLB<BX_ITLB_SIZE> ITLB BX_CPP_AlignN(32);
+
+#if BX_CPU_LEVEL >= 6
+    struct {
+        Bit64u entry[4];
+    } PDPTR_CACHE;
+#endif
 
     // An instruction cache.  Each entry should be exactly 32 bytes, and
     // this structure should be aligned on a 32-byte boundary to be friendly
     // with the host cache lines.
     bxICache_c iCache BX_CPP_AlignN(32);
     Bit32u fetchModeMask;
+
+    struct {
+        bx_address rm_addr;       // The address offset after resolution
+        bx_phy_address paddress1; // physical address after translation of 1st len1 bytes of data
+        bx_phy_address paddress2; // physical address after translation of 2nd len2 bytes of data
+        Bit32u len1;              // Number of bytes in page 1
+        Bit32u len2;              // Number of bytes in page 2
+        bx_ptr_equiv_t pages;     // Number of pages access spans (1 or 2).  Also used
+        // for the case when a native host pointer is
+        // available for the R-M-W instructions.  The host
+        // pointer is stuffed here.  Since this field has
+        // to be checked anyways (and thus cached), if it
+        // is greated than 2 (the maximum possible for
+        // normal cases) it is a native pointer and is used
+        // for a direct write access.
+#if BX_SUPPORT_MEMTYPE
+        BxMemtype memtype1;       // memory type of the page 1
+        BxMemtype memtype2;       // memory type of the page 2
+#endif
+    } address_xlation;
 
     //接下来是某些辅助功能 now for some ancillary functions...
     void cpu_loop(void);  // cpu.h 4476
@@ -3300,6 +4028,11 @@ public:
 #endif
     // <TAG-CLASS-CPU-END>
 
+#if BX_SUPPORT_X86_64
+    BX_SMF BX_CPP_INLINE bool IsCanonical(bx_address addr) { return IsCanonicalToWidth(addr, BX_CPU_THIS_PTR linaddr_width); }
+    BX_SMF bool IsCanonicalAccess(bx_address addr, unsigned rw, bool user) BX_CPP_AttrRegparmN(3);
+#endif
+
     BX_SMF void init_FetchDecodeTables(void);
     BX_SMF int  assignHandler(bxInstruction_c* i, Bit32u fetchModeMask);
 
@@ -3320,7 +4053,158 @@ public:
     BX_SMF bool SetCR0(bxInstruction_c* i, bx_address val);
     BX_SMF bool check_CR0(bx_address val) BX_CPP_AttrRegparmN(1);
     BX_SMF bool SetCR3(bx_address val) BX_CPP_AttrRegparmN(1);
-};
+
+    BX_SMF Bit32u get_laddr32(unsigned seg, Bit32u offset);
+
+    DECLARE_EFLAG_ACCESSOR(ID, 21)
+    DECLARE_EFLAG_ACCESSOR(VIP, 20)
+    DECLARE_EFLAG_ACCESSOR(VIF, 19)
+    DECLARE_EFLAG_ACCESSOR(AC, 18)
+    DECLARE_EFLAG_ACCESSOR(VM, 17)
+    DECLARE_EFLAG_ACCESSOR(RF, 16)
+    DECLARE_EFLAG_ACCESSOR(NT, 14)
+    DECLARE_EFLAG_ACCESSOR_IOPL(12)
+    DECLARE_EFLAG_ACCESSOR(DF, 10)
+    DECLARE_EFLAG_ACCESSOR(IF, 9)
+    DECLARE_EFLAG_ACCESSOR(TF, 8)
+
+    
+
+    BX_SMF BX_CPP_INLINE bool real_mode(void);
+    BX_SMF BX_CPP_INLINE bool smm_mode(void);
+    BX_SMF BX_CPP_INLINE bool protected_mode(void);
+    BX_SMF BX_CPP_INLINE bool v8086_mode(void);
+    BX_SMF BX_CPP_INLINE bool long_mode(void);
+    BX_SMF BX_CPP_INLINE bool long64_mode(void);
+    BX_SMF BX_CPP_INLINE unsigned get_cpu_mode(void);
+
+    BX_SMF bx_hostpageaddr_t getHostMemAddr(bx_phy_address addr, unsigned rw);
+
+    // linear address for translate_linear expected to be canonical !
+    BX_SMF bx_phy_address translate_linear(bx_TLB_entry* entry, bx_address laddr, unsigned user, unsigned rw);
+    BX_SMF bx_phy_address translate_linear_legacy(bx_address laddr, Bit32u& lpf_mask, unsigned user, unsigned rw);
+    BX_SMF void update_access_dirty(bx_phy_address* entry_addr, Bit32u* entry, BxMemtype* entry_memtype, unsigned leaf, unsigned write);
+    BX_SMF Bit32u check_leaf_entry_faults(bx_address laddr, Bit64u leaf_entry, Bit32u combined_access, unsigned user, unsigned rw, bool nx_page = false);
+#if BX_CPU_LEVEL >= 6
+    BX_SMF bx_phy_address translate_linear_load_PDPTR(bx_address laddr, unsigned user, unsigned rw);
+    BX_SMF bx_phy_address translate_linear_PAE(bx_address laddr, Bit32u& lpf_mask, unsigned user, unsigned rw);
+    BX_SMF int check_entry_PAE(const char* s, int leaf, Bit64u entry, Bit64u reserved, unsigned rw, bool* nx_page);
+    BX_SMF void update_access_dirty_PAE(bx_phy_address* entry_addr, Bit64u* entry, BxMemtype* entry_memtype, unsigned max_level, unsigned leaf, unsigned write);
+#endif
+#if BX_SUPPORT_X86_64
+    BX_SMF bx_phy_address translate_linear_long_mode(bx_address laddr, Bit32u& lpf_mask, Bit32u& pkey, unsigned user, unsigned rw);
+#if BX_SUPPORT_PKEYS
+    BX_SMF Bit32u handle_pkeys(bx_address laddr, Bit64u entry, unsigned user, unsigned rw);
+#endif
+#endif
+
+    // linear address for access_linear expected to be canonical !
+    BX_SMF int access_read_linear(bx_address laddr, unsigned len, unsigned curr_pl, unsigned xlate_rw, Bit32u ac_mask, void* data);
+    BX_SMF int access_write_linear(bx_address laddr, unsigned len, unsigned curr_pl, unsigned xlate_rw, Bit32u ac_mask, void* data);
+    BX_SMF void page_fault(unsigned fault, bx_address laddr, unsigned user, unsigned rw);
+
+    BX_SMF void access_read_physical(bx_phy_address paddr, unsigned len, void* data);
+    BX_SMF Bit8u  read_physical_byte(bx_phy_address paddr, BxMemtype memtype, AccessReason reason);
+    BX_SMF Bit16u read_physical_word(bx_phy_address paddr, BxMemtype memtype, AccessReason reason);
+    BX_SMF Bit32u read_physical_dword(bx_phy_address paddr, BxMemtype memtype, AccessReason reason);
+    BX_SMF Bit64u read_physical_qword(bx_phy_address paddr, BxMemtype memtype, AccessReason reason);
+
+    BX_SMF void access_write_physical(bx_phy_address paddr, unsigned len, void* data);
+    BX_SMF void write_physical_byte(bx_phy_address paddr, Bit8u val_8, BxMemtype memtype, AccessReason reason);
+    BX_SMF void write_physical_word(bx_phy_address paddr, Bit16u val_16, BxMemtype memtype, AccessReason reason);
+    BX_SMF void write_physical_dword(bx_phy_address paddr, Bit32u val_32, BxMemtype memtype, AccessReason reason);
+    BX_SMF void write_physical_qword(bx_phy_address paddr, Bit64u val_64, BxMemtype memtype, AccessReason reason);
+
+    BX_SMF BX_CPP_INLINE bool is_cpu_extension_supported(unsigned extension) {
+        assert(extension < BX_ISA_EXTENSION_LAST);
+        return BX_CPU_THIS_PTR ia_extensions_bitmask[extension / 32] & (1 << (extension % 32));
+    }
+
+    BX_SMF void    raise_INTR(void);
+    BX_SMF void    clear_INTR(void);
+
+    BX_SMF void    deliver_INIT(void);
+    BX_SMF void    deliver_NMI(void);
+    BX_SMF void    deliver_SMI(void);
+    BX_SMF void    deliver_SIPI(unsigned vector);
+
+    BX_SMF Bit32u force_flags(void);
+    BX_SMF Bit32u read_eflags(void) { return BX_CPU_THIS_PTR force_flags(); }
+
+    BX_SMF bool allow_io(bxInstruction_c* i, Bit16u addr, unsigned len) BX_CPP_AttrRegparmN(3);
+    BX_SMF Bit32u  get_descriptor_l(const bx_descriptor_t*) BX_CPP_AttrRegparmN(1);
+    BX_SMF Bit32u  get_descriptor_h(const bx_descriptor_t*) BX_CPP_AttrRegparmN(1);
+    BX_SMF bool set_segment_ar_data(bx_segment_reg_t* seg, bool valid, Bit16u raw_selector,
+        bx_address base, Bit32u limit_scaled, Bit16u ar_data);
+    BX_SMF void    check_cs(bx_descriptor_t* descriptor, Bit16u cs_raw, Bit8u check_rpl, Bit8u check_cpl);
+    // the basic assumption of the code that load_cs and load_ss cannot fail !
+    BX_SMF void    load_cs(bx_selector_t* selector, bx_descriptor_t* descriptor, Bit8u cpl) BX_CPP_AttrRegparmN(3);
+    BX_SMF void    load_ss(bx_selector_t* selector, bx_descriptor_t* descriptor, Bit8u cpl) BX_CPP_AttrRegparmN(3);
+    BX_SMF void    touch_segment(bx_selector_t* selector, bx_descriptor_t* descriptor) BX_CPP_AttrRegparmN(2);
+    BX_SMF void    fetch_raw_descriptor(const bx_selector_t* selector,
+        Bit32u* dword1, Bit32u* dword2, unsigned exception_no);
+    BX_SMF bool fetch_raw_descriptor2(const bx_selector_t* selector,
+        Bit32u* dword1, Bit32u* dword2) BX_CPP_AttrRegparmN(3);
+    BX_SMF void    load_seg_reg(bx_segment_reg_t* seg, Bit16u new_value) BX_CPP_AttrRegparmN(2);
+    BX_SMF void    load_null_selector(bx_segment_reg_t* seg, unsigned value) BX_CPP_AttrRegparmN(2);
+
+    BX_SMF void reset(unsigned source);
+    BX_SMF void shutdown(void);
+    BX_SMF void enter_sleep_state(unsigned state);
+    BX_SMF void handleCpuModeChange(void);
+    BX_SMF void handleCpuContextChange(void);
+    BX_SMF void handleInterruptMaskChange(void);
+#if BX_CPU_LEVEL >= 4
+    BX_SMF void handleAlignmentCheck(void);
+#endif
+    BX_SMF void handleFpuMmxModeChange(void);
+#if BX_CPU_LEVEL >= 6
+    BX_SMF void handleSseModeChange(void);
+    BX_SMF void handleAvxModeChange(void);
+#endif
+
+#if BX_CPU_LEVEL >= 6
+    BX_SMF bool CheckPDPTR(bx_phy_address cr3_val) BX_CPP_AttrRegparmN(1);
+#endif
+
+    // dedicated system linear read/write methods with no segment
+    BX_SMF Bit8u  system_read_byte(bx_address laddr) BX_CPP_AttrRegparmN(1);
+    BX_SMF Bit16u system_read_word(bx_address laddr) BX_CPP_AttrRegparmN(1);
+    BX_SMF Bit32u system_read_dword(bx_address laddr) BX_CPP_AttrRegparmN(1);
+    BX_SMF Bit64u system_read_qword(bx_address laddr) BX_CPP_AttrRegparmN(1);
+
+    BX_SMF void system_write_byte(bx_address laddr, Bit8u data) BX_CPP_AttrRegparmN(2);
+    BX_SMF void system_write_word(bx_address laddr, Bit16u data) BX_CPP_AttrRegparmN(2);
+    BX_SMF void system_write_dword(bx_address laddr, Bit32u data) BX_CPP_AttrRegparmN(2);
+    BX_SMF void system_write_qword(bx_address laddr, Bit64u data) BX_CPP_AttrRegparmN(2);
+
+#if BX_SUPPORT_ALIGNMENT_CHECK && BX_CPU_LEVEL >= 4
+    BX_SMF BX_CPP_INLINE bool alignment_check(void);
+#endif
+
+#if BX_SUPPORT_MONITOR_MWAIT
+    BX_SMF bool is_monitor(bx_phy_address addr, unsigned len);
+    BX_SMF void check_monitor(bx_phy_address addr, unsigned len);
+    BX_SMF void wakeup_monitor(void);
+#endif
+
+#if BX_LARGE_RAMFILE
+    BX_SMF bool check_addr_in_tlb_buffers(const Bit8u* addr, const Bit8u* end);
+#endif
+    BX_SMF void atexit(void);
+
+};//endcpu
+
+//
+// bit 0 - CS.D_B
+// bit 1 - long64 mode (CS.L)
+// bit 2 - FPU and MMX OK
+// bit 3 - SSE_OK
+// bit 4 - AVX_OK
+// bit 5 - OPMASK_OK
+// bit 6 - EVEX_OK
+// bit 7 - AMX_OK
+//
 
 enum {
     BX_FETCH_MODE_IS32_MASK = (1 << 0),
@@ -3332,3 +4216,133 @@ enum {
     BX_FETCH_MODE_EVEX_OK = (1 << 6),
     BX_FETCH_MODE_AMX_OK = (1 << 7)
 };
+
+BX_CPP_INLINE void BX_CPU_C::set_fpu_mmx_ok() { BX_CPU_THIS_PTR cpu_state_use_ok |= BX_FETCH_MODE_FPU_MMX_OK; }
+BX_CPP_INLINE void BX_CPU_C::clear_fpu_mmx_ok() { BX_CPU_THIS_PTR cpu_state_use_ok &= ~BX_FETCH_MODE_FPU_MMX_OK; }
+BX_CPP_INLINE bool BX_CPU_C::get_fpu_mmx_ok() { return (BX_CPU_THIS_PTR cpu_state_use_ok & BX_FETCH_MODE_FPU_MMX_OK); }
+
+BX_CPP_INLINE void BX_CPU_C::set_sse_ok() { BX_CPU_THIS_PTR cpu_state_use_ok |= BX_FETCH_MODE_SSE_OK; }
+BX_CPP_INLINE void BX_CPU_C::clear_sse_ok() { BX_CPU_THIS_PTR cpu_state_use_ok &= ~BX_FETCH_MODE_SSE_OK; }
+BX_CPP_INLINE bool BX_CPU_C::get_sse_ok() { return (BX_CPU_THIS_PTR cpu_state_use_ok & BX_FETCH_MODE_SSE_OK); }
+
+BX_CPP_INLINE void BX_CPU_C::set_avx_ok() { BX_CPU_THIS_PTR cpu_state_use_ok |= BX_FETCH_MODE_AVX_OK; }
+BX_CPP_INLINE void BX_CPU_C::clear_avx_ok() { BX_CPU_THIS_PTR cpu_state_use_ok &= ~(BX_FETCH_MODE_AVX_OK | BX_FETCH_MODE_EVEX_OK | BX_FETCH_MODE_OPMASK_OK); }
+BX_CPP_INLINE bool BX_CPU_C::get_avx_ok() { return (BX_CPU_THIS_PTR cpu_state_use_ok & BX_FETCH_MODE_AVX_OK); }
+
+BX_CPP_INLINE void BX_CPU_C::set_opmask_ok() { BX_CPU_THIS_PTR cpu_state_use_ok |= BX_FETCH_MODE_OPMASK_OK; }
+BX_CPP_INLINE void BX_CPU_C::clear_opmask_ok() { BX_CPU_THIS_PTR cpu_state_use_ok &= ~BX_FETCH_MODE_OPMASK_OK; }
+BX_CPP_INLINE bool BX_CPU_C::get_opmask_ok() { return (BX_CPU_THIS_PTR cpu_state_use_ok & BX_FETCH_MODE_OPMASK_OK); }
+
+BX_CPP_INLINE void BX_CPU_C::set_evex_ok() { BX_CPU_THIS_PTR cpu_state_use_ok |= BX_FETCH_MODE_EVEX_OK; }
+BX_CPP_INLINE void BX_CPU_C::clear_evex_ok() { BX_CPU_THIS_PTR cpu_state_use_ok &= ~BX_FETCH_MODE_EVEX_OK; }
+BX_CPP_INLINE bool BX_CPU_C::get_evex_ok() { return (BX_CPU_THIS_PTR cpu_state_use_ok & BX_FETCH_MODE_EVEX_OK); }
+
+BX_CPP_INLINE void BX_CPU_C::set_amx_ok() { BX_CPU_THIS_PTR cpu_state_use_ok |= BX_FETCH_MODE_AMX_OK; }
+BX_CPP_INLINE void BX_CPU_C::clear_amx_ok() { BX_CPU_THIS_PTR cpu_state_use_ok &= ~BX_FETCH_MODE_AMX_OK; }
+BX_CPP_INLINE bool BX_CPU_C::get_amx_ok() { return (BX_CPU_THIS_PTR cpu_state_use_ok & BX_FETCH_MODE_AMX_OK); }
+
+
+//
+// updateFetchModeMask - has to be called everytime
+//   CS.L / CS.D_B / CR0.PE, CR0.TS or CR0.EM / CR4.OSFXSR / CR4.OSXSAVE changes
+//
+BX_CPP_INLINE void BX_CPU_C::updateFetchModeMask(void)
+{
+    BX_CPU_THIS_PTR fetchModeMask = BX_CPU_THIS_PTR cpu_state_use_ok |
+#if BX_SUPPORT_X86_64
+    ((BX_CPU_THIS_PTR cpu_mode == BX_MODE_LONG_64) << 1) |
+#endif
+        unsigned(BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].cache.u.segment.d_b);    // typecast to keep MSVC warnings silent
+
+    BX_CPU_THIS_PTR user_pl = // CPL == 3
+        (BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].selector.rpl == 3);
+
+#if BX_SUPPORT_UINTR
+    uintr_control(); // CPL changes
+#endif
+}
+
+
+BX_CPP_INLINE bool BX_CPU_C::long64_mode(void)
+{
+#if BX_SUPPORT_X86_64
+    return (BX_CPU_THIS_PTR cpu_mode == BX_MODE_LONG_64);
+#else
+    return 0;
+#endif
+}
+
+BX_CPP_INLINE Bit32u BX_CPU_C::get_laddr32(unsigned seg, Bit32u offset)
+{
+    return (Bit32u)BX_CPU_THIS_PTR sregs[seg].cache.u.segment.base + offset;
+}
+
+#if BX_SUPPORT_ALIGNMENT_CHECK && BX_CPU_LEVEL >= 4
+BX_CPP_INLINE bool BX_CPU_C::alignment_check(void)
+{
+    return BX_CPU_THIS_PTR alignment_check_mask;
+}
+#endif
+
+IMPLEMENT_EFLAG_ACCESSOR(ID, 21)
+IMPLEMENT_EFLAG_ACCESSOR(VIP, 20)
+IMPLEMENT_EFLAG_ACCESSOR(VIF, 19)
+IMPLEMENT_EFLAG_ACCESSOR(AC, 18)
+IMPLEMENT_EFLAG_ACCESSOR(VM, 17)
+IMPLEMENT_EFLAG_ACCESSOR(RF, 16)
+IMPLEMENT_EFLAG_ACCESSOR(NT, 14)
+IMPLEMENT_EFLAG_ACCESSOR_IOPL(12)
+IMPLEMENT_EFLAG_ACCESSOR(DF, 10)
+IMPLEMENT_EFLAG_ACCESSOR(IF, 9)
+IMPLEMENT_EFLAG_ACCESSOR(TF, 8)
+
+IMPLEMENT_EFLAG_SET_ACCESSOR(ID, 21)
+IMPLEMENT_EFLAG_SET_ACCESSOR(VIP, 20)
+IMPLEMENT_EFLAG_SET_ACCESSOR(VIF, 19)
+#if BX_SUPPORT_ALIGNMENT_CHECK && BX_CPU_LEVEL >= 4
+IMPLEMENT_EFLAG_SET_ACCESSOR_AC(18)
+#else
+IMPLEMENT_EFLAG_SET_ACCESSOR(AC, 18)
+#endif
+IMPLEMENT_EFLAG_SET_ACCESSOR_VM(17)
+IMPLEMENT_EFLAG_SET_ACCESSOR_RF(16)
+IMPLEMENT_EFLAG_SET_ACCESSOR(NT, 14)
+IMPLEMENT_EFLAG_SET_ACCESSOR(DF, 10)
+IMPLEMENT_EFLAG_SET_ACCESSOR_IF(9)
+IMPLEMENT_EFLAG_SET_ACCESSOR_TF(8)
+
+BX_CPP_INLINE bool BX_CPU_C::real_mode(void)
+{
+    return (BX_CPU_THIS_PTR cpu_mode == BX_MODE_IA32_REAL);
+}
+
+BX_CPP_INLINE bool BX_CPU_C::smm_mode(void)
+{
+    return (BX_CPU_THIS_PTR in_smm);
+}
+
+BX_CPP_INLINE bool BX_CPU_C::v8086_mode(void)
+{
+    return (BX_CPU_THIS_PTR cpu_mode == BX_MODE_IA32_V8086);
+}
+
+BX_CPP_INLINE bool BX_CPU_C::protected_mode(void)
+{
+    return (BX_CPU_THIS_PTR cpu_mode >= BX_MODE_IA32_PROTECTED);
+}
+
+BX_CPP_INLINE bool BX_CPU_C::long_mode(void)
+{
+#if BX_SUPPORT_X86_64
+    return BX_CPU_THIS_PTR efer.get_LMA();
+#else
+    return 0;
+#endif
+}
+
+BX_CPP_INLINE unsigned BX_CPU_C::get_cpu_mode(void)
+{
+    return (BX_CPU_THIS_PTR cpu_mode);
+}
+
+#endif  // #ifndef BX_CPU_H

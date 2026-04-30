@@ -1,10 +1,63 @@
+/////////////////////////////////////////////////////////////////////////
+// $Id$
+/////////////////////////////////////////////////////////////////////////
+//
+//   Copyright (c) 2007-2015 Stanislav Shwartsman
+//          Written by Stanislav Shwartsman [sshwarts at sourceforge net]
+//
+//  This library is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU Lesser General Public
+//  License as published by the Free Software Foundation; either
+//  version 2 of the License, or (at your option) any later version.
+//
+//  This library is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+//  Lesser General Public License for more details.
+//
+//  You should have received a copy of the GNU Lesser General Public
+//  License along with this library; if not, write to the Free Software
+//  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA B 02110-1301 USA
+//
+/////////////////////////////////////////////////////////////////////////
+
+#define NEED_CPU_REG_SHORTCUTS 1
 #include "bochs.h"
 #include "wucpu.h"
+#define LOG_THIS BX_CPU_THIS_PTR
 
 #include "cpustats.h"
 #include "ia_opcodes.h"
 
+bxPageWriteStampTable pageWriteStampTable;
+
 extern int fetchDecode32(const Bit8u* fetchPtr, bool is_32, bxInstruction_c* i, unsigned remainingInPage);
+
+void handleSMC(bx_phy_address pAddr, Bit32u mask)
+{
+    INC_SMC_STAT(smc);
+
+    for (unsigned i = 0; i < BX_SMP_PROCESSORS; i++) {
+        BX_CPU(i)->async_event |= BX_ASYNC_EVENT_STOP_TRACE;
+        BX_CPU(i)->iCache.handleSMC(pAddr, mask);
+    }
+}
+
+void flushSMC(bxICacheEntry_c* e)
+{
+    if (e->pAddr != BX_ICACHE_INVALID_PHY_ADDRESS) {
+        e->pAddr = BX_ICACHE_INVALID_PHY_ADDRESS;
+#if BX_SUPPORT_HANDLERS_CHAINING_SPEEDUPS
+        if (!bx_dbg.debugger_active) {
+            extern void genDummyICacheEntry(bxInstruction_c * i);
+            //    for (unsigned instr=0;instr < e->tlen; instr++)
+            //      genDummyICacheEntry(e->i + instr);
+            genDummyICacheEntry(e->i);
+        }
+#endif
+    }
+}
+
 
 bxICacheEntry_c* BX_CPU_C::serveICacheMiss(Bit32u eipBiased, bx_phy_address pAddr)
 {
@@ -158,7 +211,7 @@ void BX_CPU_C::boundaryFetch(const Bit8u* fetchPtr, unsigned remainingInPage, bx
     // prefetch so direct access of that physical page is possible, and
     // all the associated info is updated.
     RIP += remainingInPage;
-//×¢ÊÍ    prefetch();
+    prefetch();
 
     unsigned fetchBufferLimit = 15;
     if (BX_CPU_THIS_PTR eipPageWindowSize < 15) {

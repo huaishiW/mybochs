@@ -750,7 +750,7 @@ typedef Bit64u bx_ptr_equiv_t;
 // Support x86 hardware debugger registers and facilities.
 // These are the debug facilities offered by the x86 architecture,
 // not the optional built-in debugger.
-#define BX_X86_DEBUGGER 1
+#define BX_X86_DEBUGGER 0
 
 // limited i440FX PCI support
 #define BX_SUPPORT_PCI 1
@@ -869,7 +869,7 @@ typedef Bit64u bx_ptr_equiv_t;
 #endif
 
 // I/O Interface to debugger
-#define BX_SUPPORT_IODEBUG 1
+#define BX_SUPPORT_IODEBUG 0//×¢ÊÍ£¬ÔÝÊ±¸ÄÎª0
 
 #ifdef WIN32
 #define BX_FLOPPY0_NAME "Floppy Disk A:"

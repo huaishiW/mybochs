@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -123,22 +123,34 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="access.cpp" />
+    <ClCompile Include="apic.cpp" />
     <ClCompile Include="bf16_arith.cpp" />
+    <ClCompile Include="event.cpp" />
     <ClCompile Include="fetchdecode32.cpp" />
     <ClCompile Include="fetchdecode_opmap_avx.cpp" />
     <ClCompile Include="fetchdecode_opmap_xop.cpp" />
     <ClCompile Include="icache.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="memory.cpp" />
+    <ClCompile Include="memory_stub.cpp" />
+    <ClCompile Include="misc_mem.cpp" />
+    <ClCompile Include="mwaitcpp.cpp" />
     <ClCompile Include="pc_system.cpp" />
+    <ClCompile Include="paging.cpp" />
+    <ClCompile Include="proc_ctrl.cpp" />
+    <ClCompile Include="segment_ctrl_pro.cpp" />
     <ClCompile Include="wucpu.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="apic.h" />
     <ClInclude Include="bf16.h" />
     <ClInclude Include="bochs.h" />
     <ClInclude Include="bswap.h" />
     <ClInclude Include="config.h" />
     <ClInclude Include="cpuid.h" />
     <ClInclude Include="cpustats.h" />
+    <ClInclude Include="crregs.h" />
     <ClInclude Include="decoder.h" />
     <ClInclude Include="descriptor.h" />
     <ClInclude Include="features.h" />
@@ -150,9 +162,10 @@
     <ClInclude Include="instr.h" />
     <ClInclude Include="instrument.h" />
     <ClInclude Include="logio.h" />
+    <ClInclude Include="memory-bochs.h" />
     <ClInclude Include="osdep.h" />
     <ClInclude Include="pc_system.h" />
-    <ClInclude Include="setjmp.h" />
+    <ClInclude Include="scalar_arith.h" />
     <ClInclude Include="simd_bf16.h" />
     <ClInclude Include="simd_compare.h" />
     <ClInclude Include="simd_int.h" />
