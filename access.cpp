@@ -25,6 +25,272 @@
 #include "wucpu.h"
 #define LOG_THIS BX_CPU_THIS_PTR
 
+bx_address bx_asize_mask[] = {
+  0xffff,                         // as16 (asize = '00)
+  0xffffffff,                     // as32 (asize = '01)
+#if BX_SUPPORT_X86_64
+  BX_CONST64(0xffffffffffffffff), // as64 (asize = '10)
+  BX_CONST64(0xffffffffffffffff)  // as64 (asize = '11)
+#endif
+};
+
+#if BX_SUPPORT_EVEX
+#define BX_MAX_MEM_ACCESS_LENGTH 64
+#else
+#if BX_SUPPORT_AVX
+#define BX_MAX_MEM_ACCESS_LENGTH 32
+#else
+#define BX_MAX_MEM_ACCESS_LENGTH 16
+#endif
+#endif
+
+bool BX_CPP_AttrRegparmN(4)
+BX_CPU_C::write_virtual_checks(bx_segment_reg_t* seg, Bit32u offset, unsigned length, bool align)
+{
+    Bit32u upper_limit;
+
+    length--;
+
+    if (align) {
+        Bit32u laddr = (Bit32u)(seg->cache.u.segment.base + offset);
+        if (laddr & length) {
+//debug            BX_DEBUG(("write_virtual_checks(): #GP misaligned access"));
+//注释，exception            exception(BX_GP_EXCEPTION, 0);
+        }
+    }
+
+    if (seg->cache.valid == 0) {
+//debug        BX_DEBUG(("write_virtual_checks(): segment descriptor not valid"));
+        return false;
+    }
+
+    if (seg->cache.p == 0) { /* not present */
+//debug        BX_ERROR(("write_virtual_checks(): segment not present"));
+        return false;
+    }
+
+    switch (seg->cache.type) {
+    case 0: case 1:   // read only
+    case 4: case 5:   // read only, expand down
+    case 8: case 9:   // execute only
+    case 10: case 11: // execute/read
+    case 12: case 13: // execute only, conforming
+    case 14: case 15: // execute/read-only, conforming
+//debug        BX_ERROR(("write_virtual_checks(): no write access to seg"));
+        return false;
+
+    case 2: case 3: /* read/write */
+        if (seg->cache.u.segment.limit_scaled == 0xffffffff && seg->cache.u.segment.base == 0) {
+            seg->cache.valid |= SegAccessROK | SegAccessWOK | SegAccessROK4G | SegAccessWOK4G;
+            break;
+        }
+
+        if (offset > (seg->cache.u.segment.limit_scaled - length)
+            || length > seg->cache.u.segment.limit_scaled)
+        {
+//debug            BX_ERROR(("write_virtual_checks(): write beyond limit, r/w"));
+            return false;
+        }
+        if (seg->cache.u.segment.limit_scaled >= (BX_MAX_MEM_ACCESS_LENGTH - 1)) {
+            // Mark cache as being OK type for succeeding read/writes. The limit
+            // checks still needs to be done though, but is more simple. We
+            // could probably also optimize that out with a flag for the case
+            // when limit is the maximum 32bit value. Limit should accomodate
+            // at least a dword, since we subtract from it in the simple
+            // limit check in other functions, and we don't want the value to roll.
+            // Only normal segments (not expand down) are handled this way.
+            seg->cache.valid |= SegAccessROK | SegAccessWOK;
+        }
+        break;
+
+    case 6: case 7: /* read/write, expand down */
+        if (seg->cache.u.segment.d_b)
+            upper_limit = 0xffffffff;
+        else
+            upper_limit = 0x0000ffff;
+        if (offset <= seg->cache.u.segment.limit_scaled ||
+            offset > upper_limit || (upper_limit - offset) < length)
+        {
+//error            BX_ERROR(("write_virtual_checks(): write beyond limit, r/w expand down"));
+            return false;
+        }
+        break;
+
+//同下    default:
+//panic        BX_PANIC(("write_virtual_checks(): unknown descriptor type=%d", seg->cache.type));
+    }
+
+    return true;
+}
+
+bool BX_CPP_AttrRegparmN(4)
+BX_CPU_C::read_virtual_checks(bx_segment_reg_t* seg, Bit32u offset, unsigned length, bool align)
+{
+    Bit32u upper_limit;
+
+    length--;
+
+    if (align) {
+        Bit32u laddr = (Bit32u)(seg->cache.u.segment.base + offset);
+        if (laddr & length) {
+//debug            BX_DEBUG(("read_virtual_checks(): #GP misaligned access"));
+//注释，exception            exception(BX_GP_EXCEPTION, 0);
+        }
+    }
+
+    if (seg->cache.valid == 0) {
+//debug        BX_DEBUG(("read_virtual_checks(): segment descriptor not valid"));
+        return false;
+    }
+
+    if (seg->cache.p == 0) { /* not present */
+//debug        BX_ERROR(("read_virtual_checks(): segment not present"));
+        return false;
+    }
+
+    switch (seg->cache.type) {
+    case 0: case 1: /* read only */
+    case 2: case 3: /* read/write */
+    case 10: case 11: /* execute/read */
+    case 14: case 15: /* execute/read-only, conforming */
+        if (seg->cache.u.segment.limit_scaled == 0xffffffff && seg->cache.u.segment.base == 0) {
+            seg->cache.valid |= SegAccessROK | SegAccessROK4G;
+            break;
+        }
+
+        if (offset > (seg->cache.u.segment.limit_scaled - length)
+            || length > seg->cache.u.segment.limit_scaled)
+        {
+//debug            BX_ERROR(("read_virtual_checks(): read beyond limit"));
+            return false;
+        }
+        if (seg->cache.u.segment.limit_scaled >= (BX_MAX_MEM_ACCESS_LENGTH - 1)) {
+            // Mark cache as being OK type for succeeding reads. See notes for
+            // write checks; similar code.
+            seg->cache.valid |= SegAccessROK;
+        }
+        break;
+
+    case 4: case 5: /* read only, expand down */
+    case 6: case 7: /* read/write, expand down */
+        if (seg->cache.u.segment.d_b)
+            upper_limit = 0xffffffff;
+        else
+            upper_limit = 0x0000ffff;
+        if (offset <= seg->cache.u.segment.limit_scaled ||
+            offset > upper_limit || (upper_limit - offset) < length)
+        {
+//debug            BX_ERROR(("read_virtual_checks(): read beyond limit expand down"));
+            return false;
+        }
+        break;
+
+    case 8: case 9: /* execute only */
+    case 12: case 13: /* execute only, conforming */
+        /* can't read or write an execute-only segment */
+//error        BX_ERROR(("read_virtual_checks(): execute only"));
+        return false;
+
+//同下    default:
+//panic        BX_PANIC(("read_virtual_checks(): unknown descriptor type=%d", seg->cache.type));
+    }
+
+    return true;
+}
+
+bool BX_CPP_AttrRegparmN(3)
+BX_CPU_C::execute_virtual_checks(bx_segment_reg_t* seg, Bit32u offset, unsigned length)
+{
+    Bit32u upper_limit;
+
+    if (seg->cache.valid == 0) {
+//debug        BX_DEBUG(("execute_virtual_checks(): segment descriptor not valid"));
+        return false;
+    }
+
+    if (seg->cache.p == 0) { /* not present */
+//debug        BX_ERROR(("execute_virtual_checks(): segment not present"));
+        return false;
+    }
+
+    length--;
+
+    switch (seg->cache.type) {
+    case 0: case 1: /* read only */
+    case 2: case 3: /* read/write */
+    case 10: case 11: /* execute/read */
+    case 14: case 15: /* execute/read-only, conforming */
+        if (seg->cache.u.segment.limit_scaled == 0xffffffff && seg->cache.u.segment.base == 0) {
+            seg->cache.valid |= SegAccessROK | SegAccessROK4G;
+            break;
+        }
+
+        if (offset > (seg->cache.u.segment.limit_scaled - length)
+            || length > seg->cache.u.segment.limit_scaled)
+        {
+//debug            BX_ERROR(("execute_virtual_checks(): read beyond limit"));
+            return false;
+        }
+        if (seg->cache.u.segment.limit_scaled >= (BX_MAX_MEM_ACCESS_LENGTH - 1)) {
+            // Mark cache as being OK type for succeeding reads. See notes for
+            // write checks; similar code.
+            seg->cache.valid |= SegAccessROK;
+        }
+        break;
+
+    case 8: case 9: /* execute only */
+    case 12: case 13: /* execute only, conforming */
+        if (offset > (seg->cache.u.segment.limit_scaled - length)
+            || length > seg->cache.u.segment.limit_scaled)
+        {
+//debug            BX_ERROR(("execute_virtual_checks(): read beyond limit execute only"));
+            return false;
+        }
+        break;
+
+    case 4: case 5: /* read only, expand down */
+    case 6: case 7: /* read/write, expand down */
+        if (seg->cache.u.segment.d_b)
+            upper_limit = 0xffffffff;
+        else
+            upper_limit = 0x0000ffff;
+        if (offset <= seg->cache.u.segment.limit_scaled ||
+            offset > upper_limit || (upper_limit - offset) < length)
+        {
+//error            BX_ERROR(("execute_virtual_checks(): read beyond limit expand down"));
+            return false;
+        }
+        break;
+
+//同下    default:
+//panic        BX_PANIC(("execute_virtual_checks(): unknown descriptor type=%d", seg->cache.type));
+    }
+
+    return true;
+}
+
+const char* BX_CPU_C::strseg(bx_segment_reg_t* seg)
+{
+    if (seg == &BX_CPU_THIS_PTR sregs[BX_SEG_REG_ES]) return("ES");
+    else if (seg == &BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS]) return("CS");
+    else if (seg == &BX_CPU_THIS_PTR sregs[BX_SEG_REG_SS]) return("SS");
+    else if (seg == &BX_CPU_THIS_PTR sregs[BX_SEG_REG_DS]) return("DS");
+    else if (seg == &BX_CPU_THIS_PTR sregs[BX_SEG_REG_FS]) return("FS");
+    else if (seg == &BX_CPU_THIS_PTR sregs[BX_SEG_REG_GS]) return("GS");
+    else {
+//panic        BX_PANIC(("undefined segment passed to strseg()!"));
+        return("??");
+    }
+}
+
+int BX_CPU_C::int_number(unsigned s)
+{
+    if (s == BX_SEG_REG_SS)
+        return BX_SS_EXCEPTION;
+    else
+        return BX_GP_EXCEPTION;
+}
+
 #if BX_SUPPORT_X86_64
 bool BX_CPP_AttrRegparmN(3) BX_CPU_C::IsCanonicalAccess(bx_address laddr, unsigned rw, bool user)
 {

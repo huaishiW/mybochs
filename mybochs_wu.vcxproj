@@ -100,7 +100,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
     </ClCompile>
     <Link>
@@ -124,46 +124,76 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="access.cpp" />
+    <ClCompile Include="access2.cpp" />
     <ClCompile Include="apic.cpp" />
     <ClCompile Include="bf16_arith.cpp" />
+    <ClCompile Include="corei7_haswell_4770.cpp" />
+    <ClCompile Include="cpuid.cpp" />
+    <ClCompile Include="crregs.cpp" />
     <ClCompile Include="event.cpp" />
+    <ClCompile Include="extF80_class.cpp" />
     <ClCompile Include="fetchdecode32.cpp" />
     <ClCompile Include="fetchdecode_opmap_avx.cpp" />
     <ClCompile Include="fetchdecode_opmap_xop.cpp" />
+    <ClCompile Include="flag_ctrl_pro.cpp" />
+    <ClCompile Include="fpu.cpp" />
     <ClCompile Include="icache.cpp" />
+    <ClCompile Include="init.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="memory.cpp" />
     <ClCompile Include="memory_stub.cpp" />
     <ClCompile Include="misc_mem.cpp" />
-    <ClCompile Include="mwaitcpp.cpp" />
+    <ClCompile Include="msr.cpp" />
+    <ClCompile Include="mwait.cpp" />
+    <ClCompile Include="paramtree.cpp" />
     <ClCompile Include="pc_system.cpp" />
     <ClCompile Include="paging.cpp" />
     <ClCompile Include="proc_ctrl.cpp" />
     <ClCompile Include="segment_ctrl_pro.cpp" />
+    <ClCompile Include="siminterface.cpp" />
+    <ClCompile Include="smm.cpp" />
+    <ClCompile Include="sse_move.cpp" />
+    <ClCompile Include="stack.cpp" />
     <ClCompile Include="wucpu.cpp" />
+    <ClCompile Include="xsave.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="access.h" />
     <ClInclude Include="apic.h" />
     <ClInclude Include="bf16.h" />
     <ClInclude Include="bochs.h" />
     <ClInclude Include="bswap.h" />
+    <ClInclude Include="bxversion.h" />
     <ClInclude Include="config.h" />
+    <ClInclude Include="control_w.h" />
+    <ClInclude Include="corei7_haswell_4770.h" />
+    <ClInclude Include="cpudb.h" />
     <ClInclude Include="cpuid.h" />
     <ClInclude Include="cpustats.h" />
+    <ClInclude Include="cpu_templates.h" />
+    <ClInclude Include="cpu_templates_pfp.h" />
     <ClInclude Include="crregs.h" />
     <ClInclude Include="decoder.h" />
     <ClInclude Include="descriptor.h" />
+    <ClInclude Include="extplugin.h" />
     <ClInclude Include="features.h" />
     <ClInclude Include="fetchdecode.h" />
     <ClInclude Include="fetchdecode_opmap.h" />
     <ClInclude Include="fetchdecode_x87.h" />
+    <ClInclude Include="i386.h" />
     <ClInclude Include="ia_opcodes.h" />
     <ClInclude Include="icache.h" />
     <ClInclude Include="instr.h" />
     <ClInclude Include="instrument.h" />
+    <ClInclude Include="internals.h" />
+    <ClInclude Include="iodev.h" />
+    <ClInclude Include="lazy_flags.h" />
     <ClInclude Include="logio.h" />
     <ClInclude Include="memory-bochs.h" />
+    <ClInclude Include="msr.h" />
     <ClInclude Include="osdep.h" />
+    <ClInclude Include="paramtree.h" />
+    <ClInclude Include="param_names.h" />
     <ClInclude Include="pc_system.h" />
     <ClInclude Include="scalar_arith.h" />
     <ClInclude Include="simd_bf16.h" />
@@ -171,12 +201,20 @@
     <ClInclude Include="simd_int.h" />
     <ClInclude Include="simd_pfp.h" />
     <ClInclude Include="simd_vnni.h" />
+    <ClInclude Include="siminterface.h" />
+    <ClInclude Include="smm.h" />
     <ClInclude Include="softfloat-extra.h" />
+    <ClInclude Include="softfloat-specialize.h" />
     <ClInclude Include="softfloat.h" />
     <ClInclude Include="softfloat_types.h" />
+    <ClInclude Include="stack.h" />
+    <ClInclude Include="status_w.h" />
+    <ClInclude Include="tag_w.h" />
     <ClInclude Include="tlb.h" />
+    <ClInclude Include="wide_int.h" />
     <ClInclude Include="wucpu.h" />
     <ClInclude Include="xmm.h" />
+    <ClInclude Include="zambezi.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="ia_opcodes.def" />

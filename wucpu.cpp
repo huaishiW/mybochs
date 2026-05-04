@@ -168,7 +168,7 @@ bxICacheEntry_c* BX_CPU_C::getICacheEntry(void)
     bx_address eipBiased = RIP + BX_CPU_THIS_PTR eipPageBias;
 
     if (eipBiased >= BX_CPU_THIS_PTR eipPageWindowSize) {
-        // ×¢ÊÍ  prefetch();
+        prefetch();
         eipBiased = RIP + BX_CPU_THIS_PTR eipPageBias;
     }
 

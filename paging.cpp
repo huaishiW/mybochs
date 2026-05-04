@@ -382,6 +382,29 @@ const Bit32u TLB_NoHostPtr = 0x800; /* set this bit when direct access is NOT al
 
 #include "cpustats.h"
 
+// ==============================================================
+
+void BX_CPU_C::TLB_flush(void)
+{
+    INC_TLBFLUSH_STAT(tlbGlobalFlushes);
+
+    invalidate_prefetch_q();
+    invalidate_stack_cache();
+
+    BX_CPU_THIS_PTR DTLB.flush();
+    BX_CPU_THIS_PTR ITLB.flush();
+
+#if BX_SUPPORT_MONITOR_MWAIT
+    // invalidating of the TLB might change translation for monitored page
+    // and cause subsequent MWAIT instruction to wait forever
+    BX_CPU_THIS_PTR wakeup_monitor();
+#endif
+
+    // break all links bewteen traces
+    BX_CPU_THIS_PTR iCache.breakLinks();
+}
+
+
 enum {
     ERROR_NOT_PRESENT = 0x00,
     ERROR_PROTECTION = 0x01,

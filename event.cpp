@@ -29,10 +29,7 @@
 #include "apic.h"
 #endif
 
-//注释，暂时还没有这个#include "iodev/iodev.h"
-//用下面这两替代iodev.h
-#include "pc_system.h"
-#include "memory-bochs.h"
+#include "iodev.h"
 
 void BX_CPU_C::deliver_SIPI(unsigned vector)
 {

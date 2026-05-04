@@ -422,3 +422,96 @@ BX_CPU_C::fetch_raw_descriptor2(const bx_selector_t* selector, Bit32u* dword1, B
 
     return true;
 }
+
+Bit32u BX_CPP_AttrRegparmN(1)
+BX_CPU_C::get_descriptor_h(const bx_descriptor_t* d)
+{
+    Bit32u val;
+
+    Bit32u limit = d->u.segment.limit_scaled;
+    if (d->u.segment.g)
+        limit >>= 12;
+
+    if (d->segment || !d->valid) {
+        val = (d->u.segment.base & 0xff000000) |
+            ((d->u.segment.base >> 16) & 0x000000ff) |
+            (d->type << 8) |
+            (d->segment << 12) |
+            (d->dpl << 13) |
+            (d->p << 15) | (limit & 0xf0000) |
+            (d->u.segment.avl << 20) |
+#if BX_SUPPORT_X86_64
+            (d->u.segment.l << 21) |
+#endif
+            (d->u.segment.d_b << 22) |
+            (d->u.segment.g << 23);
+        return(val);
+    }
+    else {
+        switch (d->type) {
+        case BX_SYS_SEGMENT_AVAIL_286_TSS:
+        case BX_SYS_SEGMENT_BUSY_286_TSS:
+        case BX_SYS_SEGMENT_LDT:
+        case BX_SYS_SEGMENT_AVAIL_386_TSS:
+        case BX_SYS_SEGMENT_BUSY_386_TSS:
+            val = ((d->u.segment.base >> 16) & 0xff) |
+                (d->type << 8) |
+                (d->dpl << 13) |
+                (d->p << 15) | (limit & 0xf0000) |
+                (d->u.segment.avl << 20) |
+                (d->u.segment.d_b << 22) |
+                (d->u.segment.g << 23) |
+                (d->u.segment.base & 0xff000000);
+            return(val);
+
+        default:
+//error            BX_ERROR(("#get_descriptor_h(): type %d not finished", d->type));
+            return(0);
+        }
+    }
+}
+
+bool BX_CPU_C::set_segment_ar_data(bx_segment_reg_t* seg, bool valid,
+    Bit16u raw_selector, bx_address base, Bit32u limit_scaled, Bit16u ar_data)
+{
+    parse_selector(raw_selector, &seg->selector);
+
+    bx_descriptor_t* d = &seg->cache;
+
+    set_ar_byte(d, ar_data);
+
+    d->valid = valid;
+
+    if (d->segment || !valid) { /* data/code segment descriptors */
+        d->u.segment.g = (ar_data >> 15) & 0x1;
+        d->u.segment.d_b = (ar_data >> 14) & 0x1;
+#if BX_SUPPORT_X86_64
+        d->u.segment.l = (ar_data >> 13) & 0x1;
+#endif
+        d->u.segment.avl = (ar_data >> 12) & 0x1;
+
+        d->u.segment.base = base;
+        d->u.segment.limit_scaled = limit_scaled;
+    }
+    else {
+        switch (d->type) {
+        case BX_SYS_SEGMENT_LDT:
+        case BX_SYS_SEGMENT_AVAIL_286_TSS:
+        case BX_SYS_SEGMENT_BUSY_286_TSS:
+        case BX_SYS_SEGMENT_AVAIL_386_TSS:
+        case BX_SYS_SEGMENT_BUSY_386_TSS:
+            d->u.segment.avl = (ar_data >> 12) & 0x1;
+            d->u.segment.d_b = (ar_data >> 14) & 0x1;
+            d->u.segment.g = (ar_data >> 15) & 0x1;
+            d->u.segment.base = base;
+            d->u.segment.limit_scaled = limit_scaled;
+            break;
+
+//Í¬ÏÂ        default:
+//error            BX_ERROR(("set_segment_ar_data(): case %u unsupported, valid=%d", (unsigned)d->type, d->valid));
+        }
+    }
+
+    return d->valid;
+}
+

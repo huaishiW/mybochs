@@ -141,6 +141,76 @@ void BX_MEMORY_STUB_C::allocate_block(Bit32u block)
 #endif
 }
 
+Bit8u* BX_MEMORY_STUB_C::alloc_vector_aligned(Bit64u bytes, Bit64u alignment)
+{
+    Bit64u test_mask = alignment - 1;
+    BX_MEM_THIS actual_vector = new Bit8u[(Bit32u)(bytes + test_mask)];
+    if (BX_MEM_THIS actual_vector == 0) {
+//panic        BX_PANIC(("alloc_vector_aligned: unable to allocate host RAM !"));
+        return 0;
+    }
+    // round address forward to nearest multiple of alignment.  Alignment
+    // MUST BE a power of two for this to work.
+    Bit64u masked = ((Bit64u)(BX_MEM_THIS actual_vector + test_mask)) & ~test_mask;
+    Bit8u* vector = (Bit8u*)masked;
+    // sanity check: no lost bits during pointer conversion
+    assert(sizeof(masked) >= sizeof(vector));
+    // sanity check: after realignment, everything fits in allocated space
+    assert(vector + bytes <= BX_MEM_THIS actual_vector + bytes + test_mask);
+    return vector;
+}
+
+void BX_MEMORY_STUB_C::init_memory(Bit64u guest, Bit64u host, Bit32u block_size)
+{
+    // accept only memory size which is multiply of 1M
+//assert    BX_ASSERT((host & 0xfffff) == 0);
+//assert    BX_ASSERT((guest & 0xfffff) == 0);
+
+    if (!is_power_of_2(block_size)) {
+//panic        BX_PANIC(("Block size %d is not power of two !", block_size));
+    }
+
+    if (BX_MEM_THIS actual_vector != NULL) {
+//info        BX_INFO(("freeing existing memory vector"));
+        delete[] BX_MEM_THIS actual_vector;
+        BX_MEM_THIS actual_vector = NULL;
+        BX_MEM_THIS vector = NULL;
+        BX_MEM_THIS blocks = NULL;
+    }
+    BX_MEM_THIS vector = alloc_vector_aligned(host + BIOSROMSZ + EXROMSIZE + 4096, BX_MEM_VECTOR_ALIGN);
+//info    BX_INFO(("allocated memory at %p. after alignment, vector=%p, block_size = %dK",
+//м╛ио        BX_MEM_THIS actual_vector, BX_MEM_THIS vector, block_size / 1024));
+
+    BX_MEM_THIS len = guest;
+    BX_MEM_THIS allocated = host;
+    BX_MEM_THIS rom = &BX_MEM_THIS vector[host];
+    BX_MEM_THIS bogus = &BX_MEM_THIS vector[host + BIOSROMSZ + EXROMSIZE];
+    memset(BX_MEM_THIS rom, 0xff, BIOSROMSZ + EXROMSIZE + 4096);
+
+    BX_MEM_THIS block_size = block_size;
+    // block must be large enough to fit num_blocks in 32-bit
+//assert    BX_ASSERT((BX_MEM_THIS len / BX_MEM_THIS block_size) <= 0xffffffff);
+
+    Bit32u num_blocks = (Bit32u)(BX_MEM_THIS len / BX_MEM_THIS block_size);
+//info    BX_INFO(("%.2fMB", (float)(BX_MEM_THIS len / (1024.0 * 1024.0))));
+//info    BX_INFO(("mem block size = 0x%08x, blocks=%u", BX_MEM_THIS block_size, num_blocks));
+    BX_MEM_THIS blocks = new Bit8u * [num_blocks];
+    if (0) {
+        // all guest memory is allocated, just map it
+        for (unsigned idx = 0; idx < num_blocks; idx++) {
+            BX_MEM_THIS blocks[idx] = BX_MEM_THIS vector + (idx * BX_MEM_THIS block_size);
+        }
+        BX_MEM_THIS used_blocks = num_blocks;
+    }
+    else {
+        // host cannot allocate all requested guest memory
+        for (unsigned idx = 0; idx < num_blocks; idx++) {
+            BX_MEM_THIS blocks[idx] = NULL;
+        }
+        BX_MEM_THIS used_blocks = 0;
+    }
+}
+
 
 Bit64u BX_MEMORY_STUB_C::get_memory_len(void)
 {

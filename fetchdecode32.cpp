@@ -1785,11 +1785,11 @@ void BX_CPU_C::init_FetchDecodeTables(void)
 
 #if BX_CPU_LEVEL > 3
     if (!BX_CPU_THIS_PTR ia_extensions_bitmask[0]);
-//×¢ÊÍ        BX_PANIC(("init_FetchDecodeTables: CPU features bitmask is empty !"));
+//panic        BX_PANIC(("init_FetchDecodeTables: CPU features bitmask is empty !"));
 #endif
 
     if (BX_IA_LAST > 0xfff);
-        //×¢ÊÍ        BX_PANIC(("init_FetchDecodeTables: too many opcodes defined !"));
+        //panic        BX_PANIC(("init_FetchDecodeTables: too many opcodes defined !"));
 
     for (unsigned n = 0; n < BX_IA_LAST; n++) {
         switch (n) {
@@ -1831,7 +1831,7 @@ void BX_CPU_C::init_FetchDecodeTables(void)
             case BX_ISA_AVX512_FP16:
                 // It is possible that AVX512 is not supported on this processor but AVX10 is (for example AVX10_VL256 only)
                 // AVX10_1 includes all above AVX512 extensions
-//×¢ÊÍ                if (BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_AVX10_1)) continue;
+                if (BX_CPUID_SUPPORT_ISA_EXTENSION(BX_ISA_AVX10_1)) continue;
 
             default: break;
             }

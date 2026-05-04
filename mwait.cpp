@@ -66,6 +66,6 @@ void BX_CPU_C::wakeup_monitor(void)
     // clear monitor
     BX_CPU_THIS_PTR monitor.reset_monitor();
     // deactivate mwaitx timer if was active to avoid its redundant firing
-    BX_CPU_THIS_PTR lapic->deactivate_mwaitx_timer();
+//×¢ÊÍ£¬Ê±ÖÓ    BX_CPU_THIS_PTR lapic->deactivate_mwaitx_timer();
 }
 #endif

@@ -25,10 +25,8 @@
 #include "bochs.h"
 
 #include "wucpu.h"
-//注释，暂时还没有这个#include "iodev/iodev.h"
-//用下面这两替代iodev.h
-#include "pc_system.h"
-#include "memory-bochs.h"
+#include "iodev.h"
+
 #define LOG_THIS BX_MEM(0)->
 
 #define BX_MEM_HANDLERS   ((BX_CONST64(1) << BX_PHY_ADDRESS_WIDTH) >> 20) /* one per megabyte */
@@ -50,6 +48,170 @@ BX_MEM_C::BX_MEM_C() : BX_MEMORY_STUB_C()
 BX_MEM_C::~BX_MEM_C()
 {
 	cleanup_memory();
+}
+
+void BX_MEM_C::init_memory(Bit64u guest, Bit64u host, Bit32u block_size)
+{
+    unsigned idx, i;
+
+    BX_MEMORY_STUB_C::init_memory(guest, host, block_size);
+
+    BX_MEM_THIS smram_available = false;
+    BX_MEM_THIS smram_enable = false;
+    BX_MEM_THIS smram_restricted = false;
+
+    BX_MEM_THIS memory_handlers = new struct memory_handler_struct* [BX_MEM_HANDLERS];
+    for (idx = 0; idx < BX_MEM_HANDLERS; idx++)
+        BX_MEM_THIS memory_handlers[idx] = NULL;
+
+    BX_MEM_THIS pci_enabled = 1;
+    BX_MEM_THIS bios_write_enabled = false;
+    BX_MEM_THIS bios_rom_addr = 0xffff0000;
+    BX_MEM_THIS flash_type = 0;
+    BX_MEM_THIS flash_status = 0x80;
+    BX_MEM_THIS flash_wsm_state = FLASH_READ_ARRAY;
+    BX_MEM_THIS flash_modified = false;
+
+    for (i = 0; i < 65; i++)
+        BX_MEM_THIS rom_present[i] = false;
+    for (i = 0; i <= BX_MEM_AREA_F0000; i++) {
+        BX_MEM_THIS memory_type[i][0] = false;
+        BX_MEM_THIS memory_type[i][1] = false;
+    }
+
+    BX_MEM_THIS register_state();
+}
+
+#if BX_LARGE_RAMFILE
+// The blocks in RAM must also be flushed to the save file.
+void ramfile_save_handler(void* devptr, FILE* fp)
+{
+    for (Bit32u idx = 0; idx < (BX_MEM(0)->len / BX_MEM_THIS block_size); idx++) {
+        if ((BX_MEM(0)->blocks[idx]) && (BX_MEM(0)->blocks[idx] != BX_MEM(0)->swapped_out))
+        {
+            bx_phy_address address = bx_phy_address(idx) * BX_MEM_THIS block_size;
+#if 0 //注释，panic
+            if (fseeko64(fp, address, SEEK_SET))
+                BX_PANIC(("FATAL ERROR: Could not seek to 0x" FMT_PHY_ADDRX " in overflow file!", address));
+            if (1 != fwrite(BX_MEM(0)->blocks[idx], BX_MEM_THIS block_size, 1, fp))
+                BX_PANIC(("FATAL ERROR: Could not write at 0x" FMT_PHY_ADDRX " in overflow file!", address));
+#endif
+        }
+    }
+}
+#endif
+
+// Note: This must be called before the memory file save handler is called.
+Bit64s memory_param_save_handler(void* devptr, bx_param_c* param)
+{
+    char imgname[BX_PATHNAME_LEN];
+    char path[BX_PATHNAME_LEN + 1];
+    const char* pname = param->get_name();
+
+    if (!strncmp(pname, "blk", 3)) {
+        Bit32u blk_index = atoi(pname + 3);
+        if (!BX_MEM(0)->blocks[blk_index])
+            return -1;
+#if BX_LARGE_RAMFILE
+        // If swapped out, will be saved by common handler.
+        if (BX_MEM(0)->blocks[blk_index] == BX_MEM(0)->swapped_out)
+            return -2;
+#endif
+        // Return the block offset into the array
+        Bit32u val = (Bit32u)(BX_MEM(0)->blocks[blk_index] - BX_MEM(0)->vector);
+        if ((val & (BX_MEM_THIS block_size - 1)) == 0)
+            return val / BX_MEM_THIS block_size;
+    }
+    else if (!strcmp(pname, "flash_data")) {
+        bool ret = false;
+        if (BX_MEM_THIS flash_modified) {
+            param->get_param_path(imgname, BX_PATHNAME_LEN);
+            if (!strncmp(imgname, "bochs.", 6)) {
+                strcpy(imgname, imgname + 6);
+            }
+            if (SIM->get_param_string(BXPN_RESTORE_PATH)->isempty()) {
+                return 0;
+            }
+            sprintf(path, "%s/%s", SIM->get_param_string(BXPN_RESTORE_PATH)->getptr(), imgname);
+            ret = BX_MEM_THIS save_flash_data(path);
+        }
+        return ret;
+    }
+    return -1;
+}
+
+void memory_param_restore_handler(void* devptr, bx_param_c* param, Bit64s val)
+{
+    char imgname[BX_PATHNAME_LEN];
+    char path[BX_PATHNAME_LEN + 1];
+    const char* pname = param->get_name();
+
+    if (!strncmp(pname, "blk", 3)) {
+        Bit32u blk_index = atoi(pname + 3);
+#if BX_LARGE_RAMFILE
+        if ((Bit32s)val == -2) {
+            BX_MEM(0)->blocks[blk_index] = BX_MEM(0)->swapped_out;
+            return;
+        }
+#endif
+        if ((Bit32s)val < 0) {
+            BX_MEM(0)->blocks[blk_index] = NULL;
+            return;
+        }
+        BX_MEM(0)->blocks[blk_index] = BX_MEM(0)->vector + val * BX_MEM_THIS block_size;
+#if BX_LARGE_RAMFILE
+        BX_MEM(0)->read_block(blk_index);
+#endif
+    }
+    else if (!strcmp(pname, "flash_data")) {
+        if (BX_MEM_THIS flash_modified && val) {
+            param->get_param_path(imgname, BX_PATHNAME_LEN);
+            if (!strncmp(imgname, "bochs.", 6)) {
+                strcpy(imgname, imgname + 6);
+            }
+            if (SIM->get_param_string(BXPN_RESTORE_PATH)->isempty()) {
+                return;
+            }
+            sprintf(path, "%s/%s", SIM->get_param_string(BXPN_RESTORE_PATH)->getptr(), imgname);
+            BX_MEM_THIS load_flash_data(path);
+        }
+    }
+}
+
+void BX_MEM_C::register_state()
+{
+    char param_name[15];
+
+//注释，暂时没有用    bx_list_c* list = new bx_list_c(SIM->get_bochs_root(), "memory", "Memory State");
+    Bit32u num_blocks = (Bit32u)(BX_MEM_THIS len / BX_MEM_THIS block_size);
+#if BX_LARGE_RAMFILE
+//注释，上面没有list    bx_shadow_filedata_c* ramfile = new bx_shadow_filedata_c(list, "ram", &(BX_MEM_THIS overflow_file));
+//注释，上面没有ramfile    ramfile->set_sr_handlers(this, ramfile_save_handler, (filedata_restore_handler)NULL);
+//注释，上面没有list    BXRS_DEC_PARAM_FIELD(list, next_swapout_idx, BX_MEM_THIS next_swapout_idx);
+#else
+    new bx_shadow_data_c(list, "ram", BX_MEM_THIS vector, BX_MEM_THIS allocated);
+#endif
+//注释，上面没有list    BXRS_DEC_PARAM_FIELD(list, used_blocks, BX_MEM_THIS used_blocks);
+
+//注释，上面没有list    bx_list_c* mapping = new bx_list_c(list, "mapping");
+    for (Bit32u blk = 0; blk < num_blocks; blk++) {
+        sprintf(param_name, "blk%d", blk);
+//注释，上面没有mapping        bx_param_num_c* param = new bx_param_num_c(mapping, param_name, "", "", -2, BX_MAX_BIT32U, 0);
+//注释，上面没有param        param->set_base(BASE_DEC);
+//注释，上面没有param        param->set_sr_handlers(this, memory_param_save_handler, memory_param_restore_handler);
+    }
+//注释，上面没有list    bx_list_c* memtype = new bx_list_c(list, "memtype");
+    for (int i = 0; i <= BX_MEM_AREA_F0000; i++) {
+        sprintf(param_name, "%d_r", i);
+//注释，上面没有memtype        new bx_shadow_bool_c(memtype, param_name, &BX_MEM_THIS memory_type[i][0]);
+        sprintf(param_name, "%d_w", i);
+//注释，上面没有memtype        new bx_shadow_bool_c(memtype, param_name, &BX_MEM_THIS memory_type[i][1]);
+    }
+//注释，上面没有list    BXRS_HEX_PARAM_FIELD(list, flash_status, BX_MEM_THIS flash_status);
+//注释，上面没有list    BXRS_DEC_PARAM_FIELD(list, flash_wsm_state, BX_MEM_THIS flash_wsm_state);
+//注释，上面没有list    BXRS_PARAM_BOOL(list, flash_modified, BX_MEM_THIS flash_modified);
+//注释，上面没有list    bx_param_bool_c* flash_data = new bx_param_bool_c(list, "flash_data", "", "", false);
+//注释，上面没有flash_data    flash_data->set_sr_handlers(this, memory_param_save_handler, memory_param_restore_handler);
 }
 
 void BX_MEM_C::cleanup_memory()
@@ -297,4 +459,247 @@ void BX_MEM_C::flash_write(Bit32u addr, Bit8u data)
         }
     }
 }
+
+//
+// Values for type:
+//   0 : System Bios
+//   1 : VGA Bios
+//   2 : Optional ROM Bios
+//
+void BX_MEM_C::load_ROM(const char* path, bx_phy_address romaddress, Bit8u type)
+{
+    struct stat stat_buf;
+    int fd, ret, i, start_idx, end_idx;
+    unsigned long size, max_size, offset;
+    bool is_bochs_bios = false;
+
+    if (*path == '\0') {
+        if (type == 2) {
+//panic            BX_PANIC(("ROM: Optional ROM image undefined"));
+        }
+        else if (type == 1) {
+//panic            BX_PANIC(("ROM: VGA BIOS image undefined"));
+        }
+        else {
+//panic            BX_PANIC(("ROM: System BIOS image undefined"));
+        }
+        return;
+    }
+    // read in ROM BIOS image file
+    fd = open(path, O_RDONLY
+#ifdef O_BINARY
+        | O_BINARY
+#endif
+    );
+    if (fd < 0) {
+        if (type < 2) {
+//panic            BX_PANIC(("ROM: couldn't open ROM image file '%s'.", path));
+        }
+        else {
+//error            BX_ERROR(("ROM: couldn't open ROM image file '%s'.", path));
+        }
+        return;
+    }
+    ret = fstat(fd, &stat_buf);
+    if (ret) {
+        if (type < 2) {
+            close(fd);
+//panic            BX_PANIC(("ROM: couldn't stat ROM image file '%s'.", path));
+        }
+        else {
+            close(fd);
+//error            BX_ERROR(("ROM: couldn't stat ROM image file '%s'.", path));
+        }
+        return;
+    }
+
+    size = (unsigned long)stat_buf.st_size;
+
+    if (type > 0) {
+        max_size = 0x20000;
+    }
+    else {
+        max_size = BIOSROMSZ;
+    }
+    if (size > max_size) {
+        close(fd);
+//panic        BX_PANIC(("ROM: ROM image too large"));
+        return;
+    }
+    if (type == 0) {
+        if (romaddress > 0) {
+            if ((romaddress + size) != 0x100000 && (romaddress + size)) {
+                close(fd);
+//panic                BX_PANIC(("ROM: System BIOS must end at 0xfffff"));
+                return;
+            }
+        }
+        else {
+            romaddress = ~(size - 1);
+        }
+        offset = romaddress & BIOS_MASK;
+        if ((romaddress & 0xf0000) < 0xf0000) {
+            BX_MEM_THIS rom_present[64] = true;
+        }
+        BX_MEM_THIS bios_rom_addr = (Bit32u)romaddress;
+        is_bochs_bios = ((strstr(path, "BIOS-bochs-latest") != NULL) ||
+            (strstr(path, "BIOS-bochs-legacy") != NULL));
+        if (size == 0x40000) {
+            BX_MEM_THIS flash_type = 2; // 28F002BC-T
+        }
+        else if (size == 0x20000) {
+            BX_MEM_THIS flash_type = 1; // 28F001BX-T
+        }
+    }
+    else {
+        if ((size % 512) != 0) {
+            close(fd);
+//panic            BX_PANIC(("ROM: ROM image size must be multiple of 512 (size = %ld)", size));
+            return;
+        }
+        if ((romaddress % 2048) != 0) {
+            close(fd);
+//panic            BX_PANIC(("ROM: ROM image must start at a 2k boundary"));
+            return;
+        }
+        if ((romaddress < 0xc0000) ||
+            (((romaddress + size - 1) > 0xdffff) && (romaddress < 0xe0000))) {
+            close(fd);
+//panic            BX_PANIC(("ROM: ROM address space out of range"));
+            return;
+        }
+        if (romaddress < 0xe0000) {
+            offset = (romaddress & EXROM_MASK) + BIOSROMSZ;
+            start_idx = (((Bit32u)romaddress - 0xc0000) >> 11);
+            end_idx = start_idx + (size >> 11) + (((size % 2048) > 0) ? 1 : 0);
+        }
+        else {
+            offset = romaddress & BIOS_MASK;
+            start_idx = 64;
+            end_idx = 64;
+        }
+        for (i = start_idx; i < end_idx; i++) {
+            if (BX_MEM_THIS rom_present[i]) {
+                close(fd);
+//panic                BX_PANIC(("ROM: address space 0x%x already in use", (i * 2048) + 0xc0000));
+                return;
+            }
+            else {
+                BX_MEM_THIS rom_present[i] = true;
+            }
+        }
+    }
+    while (size > 0) {
+        ret = read(fd, (bx_ptr_t)&BX_MEM_THIS rom[offset], size);
+        if (ret <= 0) {
+//panic            BX_PANIC(("ROM: read failed on BIOS image: '%s'", path));
+        }
+        size -= ret;
+        offset += ret;
+    }
+    close(fd);
+    offset -= (unsigned long)stat_buf.st_size;
+    size = (unsigned long)stat_buf.st_size;
+    if (is_bochs_bios ||
+        ((BX_MEM_THIS rom[offset] == 0x55) && (BX_MEM_THIS rom[offset + 1] == 0xaa))) {
+        if ((type == 0) && ((romaddress & 0xfffff) == 0xe0000)) {
+            offset += 0x10000;
+            size = 0x10000;
+        }
+        Bit8u checksum = 0;
+        for (i = 0; i < (int)size; i++) {
+            checksum += BX_MEM_THIS rom[offset + i];
+        }
+        if (checksum != 0) {
+            if (type == 1) {
+//panic                BX_PANIC(("ROM: checksum error in VGABIOS image: '%s'", path));
+            }
+            else if (is_bochs_bios) {
+//error                BX_ERROR(("ROM: checksum error in BIOS image: '%s'", path));
+            }
+        }
+    }
+#if 0 // 注释，info
+    BX_INFO(("rom at 0x%05x/%u ('%s')",
+        (unsigned)romaddress,
+        (unsigned)stat_buf.st_size,
+        path));
+#endif
+    if ((type == 0) && !is_bochs_bios && (BX_MEM_THIS flash_type > 0)) {
+        bx_param_string_c* flash_data = SIM->get_param_string(BXPN_ROM_FLASH_DATA);
+        if (!flash_data->isempty()) {
+            if (!BX_MEM_THIS load_flash_data(flash_data->getptr())) {
+                Bit32u foffset = 0, fsize = 0;
+                if (BX_MEM_THIS flash_type == 2) {
+                    foffset = 0x8000; // 28F002BC-T
+                    fsize = 0x4000;
+                }
+                else if (BX_MEM_THIS flash_type == 1) {
+                    foffset = 0x4000; // 28F001BX-T
+                    fsize = 0x2000;
+                }
+                if (fsize > 0) {
+                    for (i = 0; i < (int)fsize; i++) {
+                        BX_MEM_THIS rom[BIOSROMSZ - foffset + i] = 0xff;
+                    }
+                    BX_MEM_THIS flash_modified = true;
+                }
+            }
+        }
+    }
+}
+
+bool BX_MEM_C::save_flash_data(const char* path)
+{
+    int offset = 0, size = 0;
+
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC
+#ifdef O_BINARY
+        | O_BINARY
+#endif
+        , S_IWUSR | S_IRUSR | S_IWGRP | S_IRGRP
+    );
+    if (fd >= 0) {
+        if (BX_MEM_THIS flash_type == 2) {
+            offset = 0x8000; // 28F002BC-T
+            size = 0x4000;
+        }
+        else if (BX_MEM_THIS flash_type == 1) {
+            offset = 0x4000; // 28F001BX-T
+            size = 0x2000;
+        }
+        if (size > 0) {
+            write(fd, &BX_MEM_THIS rom[BIOSROMSZ - offset], size);
+        }
+        close(fd);
+    }
+    return (fd >= 0);
+}
+
+bool BX_MEM_C::load_flash_data(const char* path)
+{
+    int size = 0, offset = 0;
+
+    int fd = open(path, O_RDONLY
+#ifdef O_BINARY
+        | O_BINARY
+#endif
+    );
+    if (fd >= 0) {
+        if (BX_MEM_THIS flash_type == 2) {
+            offset = 0x8000; // 28F002BC-T
+            size = 0x4000;
+        }
+        else if (BX_MEM_THIS flash_type == 1) {
+            offset = 0x4000; // 28F001BX-T
+            size = 0x2000;
+        }
+        if (size > 0) {
+            read(fd, &BX_MEM_THIS rom[BIOSROMSZ - offset], size);
+        }
+        close(fd);
+    }
+    return (fd >= 0);
+}
+
 

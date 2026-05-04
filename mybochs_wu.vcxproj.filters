@@ -63,10 +63,55 @@
     <ClCompile Include="misc_mem.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
-    <ClCompile Include="mwaitcpp.cpp">
+    <ClCompile Include="mwait.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="memory.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="siminterface.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="init.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="cpuid.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="msr.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="crregs.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="xsave.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="fpu.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="stack.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="paramtree.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="corei7_haswell_4770.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="smm.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="flag_ctrl_pro.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="sse_move.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="access2.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="extF80_class.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
   </ItemGroup>
@@ -171,6 +216,75 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="scalar_arith.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="siminterface.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="paramtree.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="iodev.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="param_names.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="i386.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="msr.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="cpudb.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="status_w.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="control_w.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="tag_w.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="bxversion.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="extplugin.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="softfloat-specialize.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="access.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="internals.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="cpu_templates.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="cpu_templates_pfp.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="stack.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="corei7_haswell_4770.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="smm.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="lazy_flags.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="wide_int.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="zambezi.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

@@ -26,6 +26,8 @@
 #include "wucpu.h"
 #define LOG_THIS BX_CPU_THIS_PTR
 
+#include "siminterface.h"
+#include "param_names.h"
 #include "cpustats.h"
 #include "ia_opcodes.h"
 
@@ -256,4 +258,14 @@ void BX_CPU_C::boundaryFetch(const Bit8u* fetchPtr, unsigned remainingInPage, bx
 
     BX_INSTR_OPCODE(BX_CPU_ID, i, fetchBuffer, i->ilen(),
         BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].cache.u.segment.d_b, long64_mode());
+}
+
+void flushICaches(void)
+{
+    for (unsigned i = 0; i < BX_SMP_PROCESSORS; i++) {
+        BX_CPU(i)->iCache.flushICacheEntries();
+        BX_CPU(i)->async_event |= BX_ASYNC_EVENT_STOP_TRACE;
+    }
+
+    pageWriteStampTable.resetWriteStamps();
 }

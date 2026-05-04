@@ -33,6 +33,7 @@
 
 #ifndef BX_OSDEP_H
 #define BX_OSDEP_H
+#include <corecrt_io.h>//注释原本没有这个
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,7 +42,7 @@ extern "C" {
     //////////////////////////////////////////////////////////////////////
     // Hacks for win32, but exclude MINGW32 because it doesn't need them.
     //////////////////////////////////////////////////////////////////////
-#ifdef WIN32
+#if !defined(WIN32)//注释，这里原本是WIN32
 
 #ifndef __MINGW32__
 
@@ -116,8 +117,9 @@ extern "C" {
 #define lseek _lseeki64
 #endif
 #endif  /* __MINGW32__ defined */
+#endif //注释，这里原本没有这个
 
-#else    /* not WIN32 definitions */
+#if defined(WIN32)//注释，这里原本是 #else    /* not WIN32 definitions */
 #if SIZEOF_UNSIGNED_LONG == 8
 #define FMT_64 "l"
 #define FMT_LL "%l"
