@@ -432,7 +432,7 @@ bool BX_CPU_C::SetCR4(bxInstruction_c* i, bx_address val)
 
 #if BX_SUPPORT_CET
     if ((val & BX_CR4_CET_MASK) && !BX_CPU_THIS_PTR cr0.get_WP()) {
-        BX_ERROR(("check_CR4(): attempt to set CR4.CET when CR0.WP=0"));
+//error        BX_ERROR(("check_CR4(): attempt to set CR4.CET when CR0.WP=0"));
         return false;
     }
 #endif
@@ -544,3 +544,38 @@ bool BX_CPP_AttrRegparmN(1) BX_CPU_C::check_CR0(bx_address cr0_val)
 
     return true;
 }
+
+#if BX_CPU_LEVEL >= 5
+bool BX_CPP_AttrRegparmN(1) BX_CPU_C::SetEFER(bx_address val_64)
+{
+    Bit32u val32 = (Bit32u)val_64;
+
+    if (val_64 & ~((Bit64u)BX_CPU_THIS_PTR efer_suppmask)) {
+//error        BX_ERROR(("SetEFER(0x%08x): attempt to set reserved bits of EFER MSR !", val32));
+        return false;
+    }
+
+#if BX_SUPPORT_X86_64
+    /* #GP(0) if changing EFER.LME when cr0.pg = 1 */
+    if ((BX_CPU_THIS_PTR efer.get_LME() != ((val32 >> 8) & 1)) &&
+        BX_CPU_THIS_PTR  cr0.get_PG())
+    {
+//error        BX_ERROR(("SetEFER: attempt to change LME when CR0.PG=1"));
+        return false;
+    }
+#endif
+
+#if BX_SUPPORT_SVM
+    if (val32 & BX_EFER_SVME_MASK) {
+        if (BX_CPU_THIS_PTR msr.svm_vm_cr & BX_VM_CR_MSR_SVMDIS_MASK)
+            return false;
+    }
+#endif
+
+    BX_CPU_THIS_PTR efer.set32((val32 & BX_CPU_THIS_PTR efer_suppmask & ~BX_EFER_LMA_MASK)
+        | (BX_CPU_THIS_PTR efer.get32() & BX_EFER_LMA_MASK)); // keep LMA untouched
+
+    return true;
+}
+#endif
+

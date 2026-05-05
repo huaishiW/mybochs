@@ -114,6 +114,36 @@
     <ClCompile Include="extF80_class.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="ctrl_xfer32.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="iret.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="ret_far.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="ctrl_xfer_pro.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="call_far.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="vm8086.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="tasking.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="jump_far.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="cet.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="md5.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="wucpu.h">
@@ -285,6 +315,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="zambezi.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="md5.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

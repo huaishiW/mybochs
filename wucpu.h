@@ -855,7 +855,9 @@ public: // for now...
 
     bx_address prev_rip;
     bx_address prev_rsp;
-
+#if BX_SUPPORT_CET
+    bx_address prev_ssp;
+#endif
     // General register set
     // rax: accumulator
     // rbx: base
@@ -1266,6 +1268,28 @@ public: // for now...
     // statistics
     bx_cpu_statistics* stats;
 
+#if BX_INSTRUMENTATION
+    // store far branch CS:EIP pair for instrumentation purposes
+    // unfortunatelly prev_rip CPU field cannot be used as is because it
+    // could be overwritten by task switch which could happen as result
+    // of the far branch
+    struct {
+        Bit16u prev_cs;
+        bx_address prev_rip;
+    } far_branch;
+
+#define FAR_BRANCH_PREV_CS (BX_CPU_THIS_PTR far_branch.prev_cs)
+#define FAR_BRANCH_PREV_RIP (BX_CPU_THIS_PTR far_branch.prev_rip)
+
+#define BX_INSTR_FAR_BRANCH_ORIGIN() { \
+  BX_CPU_THIS_PTR far_branch.prev_cs = BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].selector.value; \
+  BX_CPU_THIS_PTR far_branch.prev_rip = PREV_RIP; \
+}
+
+#else
+#define BX_INSTR_FAR_BRANCH_ORIGIN()
+#endif
+
 #define BX_DTLB_SIZE 2048
 #define BX_ITLB_SIZE 1024
     TLB<BX_DTLB_SIZE> DTLB BX_CPP_AlignN(32);
@@ -1430,7 +1454,7 @@ public: // for now...
 
     BX_SMF void CBW(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void CWD(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void CALL32_Ap(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void CALL32_Ap(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void CALL16_Ap(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void PUSHF_Fw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void POPF_Fw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
@@ -1512,7 +1536,7 @@ public: // for now...
     BX_SMF void INT3(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void INT_Ib(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void INTO(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void IRET32(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void IRET32(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void IRET16(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 
     BX_SMF void SALC(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
@@ -1521,11 +1545,11 @@ public: // for now...
     BX_SMF void LOOPNE16_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void LOOPE16_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void LOOP16_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void LOOPNE32_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void LOOPE32_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void LOOP32_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void LOOPNE32_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void LOOPE32_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void LOOP32_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void JCXZ_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JECXZ_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void JECXZ_Jb(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void IN_ALIb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void IN_AXIb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void IN_EAXIb(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
@@ -1533,10 +1557,10 @@ public: // for now...
     BX_SMF void OUT_IbAX(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void OUT_IbEAX(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void CALL_Jw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void CALL_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JMP_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void CALL_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JMP_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void JMP_Jw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JMP_Ap(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void JMP_Ap(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void IN_ALDX(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void IN_AXDX(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void IN_EAXDX(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
@@ -1589,22 +1613,22 @@ public: // for now...
     BX_SMF void JLE_Jw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void JNLE_Jw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 
-    BX_SMF void JO_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JNO_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JB_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JNB_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JZ_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JNZ_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JBE_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JNBE_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JS_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JNS_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JP_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JNP_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JL_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JNL_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JLE_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JNLE_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void JO_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JNO_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JB_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JNB_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JZ_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JNZ_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JBE_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JNBE_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JS_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JNS_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JP_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JNP_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JL_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JNL_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JLE_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void JNLE_Jd(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
 
     BX_SMF void SETO_EbR(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void SETNO_EbR(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
@@ -1957,15 +1981,15 @@ public: // for now...
     BX_SMF void DEC_EwM(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
     BX_SMF void DEC_EdM(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 
-    BX_SMF void CALL_EdR(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void CALL_EdR(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void CALL_EwR(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 
-    BX_SMF void CALL32_Ep(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void CALL32_Ep(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void CALL16_Ep(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void JMP32_Ep(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void JMP32_Ep(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void JMP16_Ep(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 
-    BX_SMF void JMP_EdR(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void JMP_EdR(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void JMP_EwR(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 
     BX_SMF void SLDT_Ew(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
@@ -2586,20 +2610,20 @@ public: // for now...
 
     /* CET instructions */
 #if BX_SUPPORT_CET
-    BX_SMF void INCSSPD(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void INCSSPQ(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void RDSSPD(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void RDSSPQ(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void SAVEPREVSSP(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void RSTORSSP(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void WRSSD(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void WRUSSD(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void WRSSQ(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void WRUSSQ(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void SETSSBSY(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void CLRSSBSY(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void ENDBRANCH32(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void ENDBRANCH64(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void INCSSPD(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void INCSSPQ(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void RDSSPD(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void RDSSPQ(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void SAVEPREVSSP(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void RSTORSSP(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void WRSSD(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void WRUSSD(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void WRSSQ(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void WRUSSQ(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void SETSSBSY(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void CLRSSBSY(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void ENDBRANCH32(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+    BX_SMF void ENDBRANCH64(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
 #endif
     /* CET instructions */
 
@@ -3866,9 +3890,9 @@ public: // for now...
     /* SSE4A */
 
     BX_SMF void CMPXCHG8B(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void RETnear32_Iw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void RETnear32_Iw(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void RETnear16_Iw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void RETfar32_Iw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void RETfar32_Iw(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
     BX_SMF void RETfar16_Iw(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 
     BX_SMF void XADD_EbGbM(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
@@ -4333,7 +4357,7 @@ public: // for now...
     BX_SMF void RDPID_Ed(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 
     BX_SMF void UndefinedOpcode(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
-    BX_SMF void BxError(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
+    BX_SMF void BxError(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
 #if BX_SUPPORT_HANDLERS_CHAINING_SPEEDUPS
     BX_SMF void BxEndTrace(bxInstruction_c*) BX_CPP_AttrRegparmN(1) { qwq(); }
 #endif
@@ -4986,6 +5010,120 @@ public: // for now...
     BX_SMF void print_state_AVX(void);
 #endif
 
+    BX_SMF void load_segw(bxInstruction_c* i, unsigned seg) BX_CPP_AttrRegparmN(2);
+    BX_SMF void load_segd(bxInstruction_c* i, unsigned seg) BX_CPP_AttrRegparmN(2);
+    BX_SMF void load_segq(bxInstruction_c* i, unsigned seg) BX_CPP_AttrRegparmN(2);
+
+    BX_SMF void jmp_far16(bxInstruction_c* i, Bit16u cs_raw, Bit16u disp16);
+    BX_SMF void jmp_far32(bxInstruction_c* i, Bit16u cs_raw, Bit32u disp32);
+    BX_SMF void call_far16(bxInstruction_c* i, Bit16u cs_raw, Bit16u disp16);
+    BX_SMF void call_far32(bxInstruction_c* i, Bit16u cs_raw, Bit32u disp32);
+    BX_SMF void task_gate(bxInstruction_c* i, bx_selector_t* selector, bx_descriptor_t* gate_descriptor, unsigned source);
+    BX_SMF void jump_protected(bxInstruction_c* i, Bit16u cs, bx_address disp) BX_CPP_AttrRegparmN(3);
+    BX_SMF void jmp_call_gate(bx_selector_t* selector, bx_descriptor_t* gate_descriptor) BX_CPP_AttrRegparmN(2);
+    BX_SMF void call_gate(bx_descriptor_t* gate_descriptor) BX_CPP_AttrRegparmN(1);
+
+    BX_SMF Bit8u* v2h_read_byte(bx_address laddr, bool user) BX_CPP_AttrRegparmN(2);
+    BX_SMF Bit8u* v2h_write_byte(bx_address laddr, bool user) BX_CPP_AttrRegparmN(2);
+
+    BX_SMF void branch_near16(Bit16u new_IP) BX_CPP_AttrRegparmN(1);
+    BX_SMF void branch_near32(Bit32u new_EIP) BX_CPP_AttrRegparmN(1);
+
+    BX_SMF void return_protected(bxInstruction_c* i, Bit16u pop_bytes) BX_CPP_AttrRegparmN(2);
+    BX_SMF void iret_protected(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+
+    BX_SMF void validate_seg_reg(unsigned seg);
+    BX_SMF void validate_seg_regs(void);
+
+    BX_SMF void branch_far(bx_selector_t* selector,
+        bx_descriptor_t* descriptor, bx_address rip, unsigned cpl);
+
+    BX_SMF void call_protected(bxInstruction_c* i, Bit16u cs, bx_address disp) BX_CPP_AttrRegparmN(3);
+
+    BX_SMF void stack_return_to_v86(Bit32u new_eip, Bit32u raw_cs_selector, Bit32u flags32);
+    BX_SMF void iret16_stack_return_from_v86(bxInstruction_c*);
+    BX_SMF void iret32_stack_return_from_v86(bxInstruction_c*);
+    BX_SMF bool v86_redirect_interrupt(Bit8u vector);
+    BX_SMF void init_v8086_mode(void);
+    BX_SMF void task_switch_load_selector(bx_segment_reg_t* seg,
+        bx_selector_t* selector, Bit16u raw_selector, Bit8u cs_rpl);
+    BX_SMF void task_switch(bxInstruction_c* i, bx_selector_t* selector, bx_descriptor_t* descriptor,
+        unsigned source, Bit32u dword1, Bit32u dword2, bool push_error = 0, Bit32u error_code = 0);
+
+#if BX_SUPPORT_X86_64
+    BX_SMF void long_iret(bxInstruction_c*) BX_CPP_AttrRegparmN(1);
+#endif
+
+#if BX_SUPPORT_X86_64
+    BX_SMF void call_gate64(bx_selector_t* selector) BX_CPP_AttrRegparmN(1);
+#endif
+
+    // write of word/dword to new stack could happen only in legacy mode
+    BX_SMF void write_new_stack_word(bx_segment_reg_t* seg, Bit32u offset, unsigned curr_pl, Bit16u data);
+    BX_SMF void write_new_stack_dword(bx_segment_reg_t* seg, Bit32u offset, unsigned curr_pl, Bit32u data);
+    BX_SMF void write_new_stack_qword(bx_segment_reg_t* seg, Bit32u offset, unsigned curr_pl, Bit64u data);
+
+    BX_SMF void write_new_stack_word(bx_address laddr, unsigned curr_pl, Bit16u data);
+    BX_SMF void write_new_stack_dword(bx_address laddr, unsigned curr_pl, Bit32u data);
+    BX_SMF void write_new_stack_qword(bx_address laddr, unsigned curr_pl, Bit64u data);
+
+#if BX_SUPPORT_X86_64
+    BX_SMF Bit64u get_RSP_from_TSS(unsigned pl);
+#endif
+
+#if BX_SUPPORT_X86_64
+    BX_SMF void    fetch_raw_descriptor_64(const bx_selector_t* selector,
+        Bit32u* dword1, Bit32u* dword2, Bit32u* dword3, unsigned exception_no);
+    BX_SMF bool fetch_raw_descriptor2_64(const bx_selector_t* selector,
+        Bit32u* dword1, Bit32u* dword2, Bit32u* dword3);
+#endif
+
+    BX_SMF void get_SS_ESP_from_TSS(unsigned pl, Bit16u* ss, Bit32u* esp);
+
+#if BX_SUPPORT_X86_64
+    BX_SMF void jmp_call_gate64(bx_selector_t* selector) BX_CPP_AttrRegparmN(1);
+#endif
+
+#if BX_SUPPORT_CET
+    BX_SMF void    shadow_stack_push_32(Bit32u value32) BX_CPP_AttrRegparmN(1);
+    BX_SMF Bit32u  shadow_stack_pop_32(void);
+    BX_SMF void    shadow_stack_push_64(Bit64u value64) BX_CPP_AttrRegparmN(1);
+    BX_SMF Bit64u  shadow_stack_pop_64(void);
+#endif
+
+#if BX_SUPPORT_CET
+    BX_SMF void shadow_stack_write_dword(bx_address offset, unsigned curr_pl, Bit32u data) BX_CPP_AttrRegparmN(3);
+    BX_SMF void shadow_stack_write_qword(bx_address offset, unsigned curr_pl, Bit64u data) BX_CPP_AttrRegparmN(3);
+
+    BX_SMF Bit32u shadow_stack_read_dword(bx_address offset, unsigned curr_pl) BX_CPP_AttrRegparmN(2);
+    BX_SMF Bit64u shadow_stack_read_qword(bx_address offset, unsigned curr_pl) BX_CPP_AttrRegparmN(2);
+
+    BX_SMF bool shadow_stack_lock_cmpxchg8b(bx_address offset, unsigned curr_pl, Bit64u data, Bit64u expected_data) BX_CPP_AttrRegparmN(4);
+    BX_SMF bool shadow_stack_atomic_set_busy(bx_address offset, unsigned curr_pl) BX_CPP_AttrRegparmN(2);
+    BX_SMF bool shadow_stack_atomic_clear_busy(bx_address offset, unsigned curr_pl) BX_CPP_AttrRegparmN(2);
+#endif
+
+#if BX_SUPPORT_CET
+    BX_SMF bool ShadowStackEnabled(unsigned cpl) BX_CPP_AttrRegparmN(1);
+    BX_SMF bool ShadowStackWriteEnabled(unsigned cpl) BX_CPP_AttrRegparmN(1);
+    BX_SMF bool EndbranchEnabled(unsigned cpl) BX_CPP_AttrRegparmN(1);
+    BX_SMF bool EndbranchEnabledAndNotSuppressed(unsigned cpl) BX_CPP_AttrRegparmN(1);
+    BX_SMF bool WaitingForEndbranch(unsigned cpl) BX_CPP_AttrRegparmN(1);
+    BX_SMF bool LegacyEndbranchTreatment(unsigned cpl) BX_CPP_AttrRegparmN(1);
+    BX_SMF void track_indirect(unsigned cpl) BX_CPP_AttrRegparmN(1);
+    BX_SMF void track_indirect_if_not_suppressed(bxInstruction_c* i, unsigned cpl) BX_CPP_AttrRegparmN(2);
+    BX_SMF void reset_endbranch_tracker(unsigned cpl, bool suppress = false) BX_CPP_AttrRegparmN(2);
+#endif
+
+#if BX_SUPPORT_CET
+    BX_SMF void shadow_stack_switch(bx_address new_SSP) BX_CPP_AttrRegparmN(1);
+    BX_SMF void call_far_shadow_stack_push(Bit16u cs, bx_address lip, bx_address old_ssp) BX_CPP_AttrRegparmN(3);
+    BX_SMF bx_address shadow_stack_restore(Bit16u raw_cs_selector, const bx_descriptor_t& cs_descriptor, bx_address return_rip) BX_CPP_AttrRegparmN(3);
+#endif
+
+    BX_SMF bx_address get_segment_base(unsigned seg);
+
+
 
 
 
@@ -5193,7 +5331,7 @@ BX_CPP_INLINE Bit32u BX_CPU_C::agen_read_aligned32(unsigned s, Bit32u offset, un
     }
 
     if (!read_virtual_checks(seg, offset, len, true /* aligned */))
-        exception(int_number(s), 0);
+//×¢ÊÍ£¬exception        exception(int_number(s), 0);
 
     return get_laddr32(s, offset);
 }
@@ -5233,7 +5371,7 @@ BX_CPP_INLINE Bit32u BX_CPU_C::agen_write_aligned32(unsigned s, Bit32u offset, u
     }
 
     if (!write_virtual_checks(seg, offset, len, true /* aligned */))
-        exception(int_number(s), 0);
+//×¢ÊÍ£¬exception        exception(int_number(s), 0);
 
     return get_laddr32(s, offset);
 }
@@ -5405,5 +5543,25 @@ BX_CPP_INLINE unsigned BX_CPU_C::get_cpu_mode(void)
 #include "cpu_templates.h"
 #include "cpu_templates_pfp.h"
 #endif
+
+// hardware task switching
+enum {
+    BX_TASK_FROM_CALL = 0,
+    BX_TASK_FROM_IRET = 1,
+    BX_TASK_FROM_JUMP = 2,
+    BX_TASK_FROM_INT = 3
+};
+
+BX_CPP_INLINE bx_address BX_CPU_C::get_segment_base(unsigned seg)
+{
+#if BX_SUPPORT_X86_64
+    if (BX_CPU_THIS_PTR cpu_mode == BX_MODE_LONG_64) {
+        if (seg < BX_SEG_REG_FS) return 0;
+    }
+#endif
+    return BX_CPU_THIS_PTR sregs[seg].cache.u.segment.base;
+}
+
+
 
 #endif  // #ifndef BX_CPU_H

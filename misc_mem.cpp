@@ -329,7 +329,7 @@ Bit8u* BX_MEM_C::getHostMemAddr(BX_CPU_C* cpu, bx_phy_address addr, unsigned rw)
         else if (is_bios)
         {
             return (Bit8u*)&BX_MEM_THIS rom[a20addr & BIOS_MASK];
-        }
+        }//bx_mem.rom[0x00000000fffff000&0x003fffff]
         else
         {
             // Error, requested addr is out of bounds.

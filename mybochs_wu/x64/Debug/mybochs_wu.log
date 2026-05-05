@@ -1,2 +1,10 @@
 ﻿  wucpu.cpp
+D:\mybochs_wu\wucpu.cpp(167,20): warning C4477: “printf”: 格式字符串“%ld”需要类型“long”的参数，但可变参数 1 拥有了类型“Bit64u”
+      D:\mybochs_wu\wucpu.cpp(167,20):
+      请考虑在格式字符串中使用“%lld”
+      D:\mybochs_wu\wucpu.cpp(167,20):
+      请考虑在格式字符串中使用“%Id”
+      D:\mybochs_wu\wucpu.cpp(167,20):
+      请考虑在格式字符串中使用“%I64d”
+  
   mybochs_wu.vcxproj -> D:\mybochs_wu\x64\Debug\mybochs_wu.exe

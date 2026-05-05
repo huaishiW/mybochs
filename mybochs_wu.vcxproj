@@ -127,9 +127,13 @@
     <ClCompile Include="access2.cpp" />
     <ClCompile Include="apic.cpp" />
     <ClCompile Include="bf16_arith.cpp" />
+    <ClCompile Include="call_far.cpp" />
+    <ClCompile Include="cet.cpp" />
     <ClCompile Include="corei7_haswell_4770.cpp" />
     <ClCompile Include="cpuid.cpp" />
     <ClCompile Include="crregs.cpp" />
+    <ClCompile Include="ctrl_xfer32.cpp" />
+    <ClCompile Include="ctrl_xfer_pro.cpp" />
     <ClCompile Include="event.cpp" />
     <ClCompile Include="extF80_class.cpp" />
     <ClCompile Include="fetchdecode32.cpp" />
@@ -139,7 +143,10 @@
     <ClCompile Include="fpu.cpp" />
     <ClCompile Include="icache.cpp" />
     <ClCompile Include="init.cpp" />
+    <ClCompile Include="iret.cpp" />
+    <ClCompile Include="jump_far.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="md5.cpp" />
     <ClCompile Include="memory.cpp" />
     <ClCompile Include="memory_stub.cpp" />
     <ClCompile Include="misc_mem.cpp" />
@@ -149,11 +156,14 @@
     <ClCompile Include="pc_system.cpp" />
     <ClCompile Include="paging.cpp" />
     <ClCompile Include="proc_ctrl.cpp" />
+    <ClCompile Include="ret_far.cpp" />
     <ClCompile Include="segment_ctrl_pro.cpp" />
     <ClCompile Include="siminterface.cpp" />
     <ClCompile Include="smm.cpp" />
     <ClCompile Include="sse_move.cpp" />
     <ClCompile Include="stack.cpp" />
+    <ClCompile Include="tasking.cpp" />
+    <ClCompile Include="vm8086.cpp" />
     <ClCompile Include="wucpu.cpp" />
     <ClCompile Include="xsave.cpp" />
   </ItemGroup>
@@ -189,6 +199,7 @@
     <ClInclude Include="iodev.h" />
     <ClInclude Include="lazy_flags.h" />
     <ClInclude Include="logio.h" />
+    <ClInclude Include="md5.h" />
     <ClInclude Include="memory-bochs.h" />
     <ClInclude Include="msr.h" />
     <ClInclude Include="osdep.h" />

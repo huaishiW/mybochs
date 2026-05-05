@@ -1365,10 +1365,10 @@ int decoder32_modrm(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, uns
         decmask |= (1 << SRC_EQ_DST_OFFSET);
 
     Bit16u ia_opcode = findOpcode((Bit64u*)opcode_table, decmask);
-#if 0 //注释暂时用不上
+
     if (fetchImmediate(iptr, remain, i, ia_opcode, false) < 0)
         return (-1);
-#endif
+
     assign_srcs(i, ia_opcode, modrm.nnn, modrm.rm);
 
     return ia_opcode;
@@ -1388,10 +1388,10 @@ int decoder32(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, unsigned 
         decmask |= (1 << SRC_EQ_DST_OFFSET);
 
     Bit16u ia_opcode = findOpcode((Bit64u*)opcode_table, decmask);
-#if 0 //注释暂时用不上
+
     if (fetchImmediate(iptr, remain, i, ia_opcode, false) < 0)
         return (-1);
-#endif
+
     assign_srcs(i, ia_opcode, nnn, rm);
 
     return ia_opcode;
@@ -1920,3 +1920,195 @@ const char* get_gas_disasm_opcode_name(Bit16u ia_opcode)
 
     return (ia_opcode < BX_IA_LAST) ? BxOpcodeNamesTable[ia_opcode] : 0;
 }
+
+int fetchImmediate(const Bit8u* iptr, unsigned& remain, bxInstruction_c* i, Bit16u ia_opcode, bool is_64)
+{
+    for (unsigned n = 0; n <= 3; n++) {
+        unsigned src = (unsigned)BxOpcodesTable[ia_opcode].src[n];
+        unsigned type = BX_DISASM_SRC_TYPE(src);
+        src = BX_DISASM_SRC_ORIGIN(src);
+
+        if (src == BX_SRC_IMM || src == BX_SRC_BRANCH_OFFSET) {
+            switch (type) {
+            case BX_IMM1:
+                i->modRMForm.Ib[0] = 1;
+                break;
+            case BX_IMMB:
+                if (remain != 0) {
+                    i->modRMForm.Ib[0] = *iptr++;
+                    remain--;
+                }
+                else {
+                    return(-1);
+                }
+                break;
+            case BX_IMMBW_SE: // Sign extend 8-bit to 16-bit
+                if (remain != 0) {
+                    Bit8s temp8s = *iptr++;
+                    i->modRMForm.Iw[0] = (Bit16s)temp8s;
+                    remain--;
+                }
+                else {
+                    return(-1);
+                }
+                break;
+            case BX_IMMBD_SE: // Sign extend 8-bit to 32-bit
+                if (remain != 0) {
+                    Bit8s temp8s = *iptr++;
+                    i->modRMForm.Id = (Bit32s)temp8s;
+                    remain--;
+                }
+                else {
+                    return(-1);
+                }
+                break;
+            case BX_IMMB2:
+                if (remain != 0) {
+                    i->modRMForm.Ib2[0] = *iptr++;
+                    remain--;
+                }
+                else {
+                    return(-1);
+                }
+                break;
+            case BX_IMMW:
+                if (remain > 1) {
+                    i->modRMForm.Iw[0] = FetchWORD(iptr);
+                    iptr += 2;
+                    remain -= 2;
+                }
+                else {
+                    return(-1);
+                }
+                break;
+            case BX_IMMD:
+                if (remain > 3) {
+                    i->modRMForm.Id = FetchDWORD(iptr);
+                    iptr += 4;
+                    remain -= 4;
+                }
+                else {
+                    return(-1);
+                }
+                break;
+#if BX_SUPPORT_X86_64
+            case BX_IMMQ:
+                if (remain > 7) {
+                    i->IqForm.Iq = FetchQWORD(iptr);
+                    iptr += 8;
+                    remain -= 8;
+                }
+                else {
+                    return(-1);
+                }
+                break;
+#endif
+            case BX_DIRECT_PTR:
+                // IdIw2 in 32-bit mode, IwIw2 in 16-bit mode
+                if (i->os32L()) {
+                    if (remain > 3) {
+                        i->modRMForm.Id = FetchDWORD(iptr);
+                        iptr += 4;
+                        remain -= 4;
+                    }
+                    else {
+                        return(-1);
+                    }
+                }
+                else {
+                    if (remain > 1) {
+                        i->modRMForm.Iw[0] = FetchWORD(iptr);
+                        iptr += 2;
+                        remain -= 2;
+                    }
+                    else {
+                        return(-1);
+                    }
+                }
+
+                if (remain > 1) {
+                    i->modRMForm.Iw2[0] = FetchWORD(iptr);
+                    iptr += 2;
+                    remain -= 2;
+                }
+                else {
+                    return(-1);
+                }
+                break;
+
+            case BX_DIRECT_MEMREF_B:
+            case BX_DIRECT_MEMREF_W:
+            case BX_DIRECT_MEMREF_D:
+            case BX_DIRECT_MEMREF_Q:
+#if BX_SUPPORT_X86_64
+                if (is_64) {
+                    // For instructions which embed the address in the opcode.
+                    // There is only 64/32-bit addressing available in long64 mode.
+                    if (i->as64L()) {
+                        if (remain > 7) {
+                            i->IqForm.Iq = FetchQWORD(iptr);
+                            iptr += 8;
+                            remain -= 8;
+                        }
+                        else {
+                            return(-1);
+                        }
+                    }
+                    else { // as32
+                        if (remain > 3) {
+                            i->IqForm.Iq = (Bit64u)FetchDWORD(iptr);
+                            iptr += 4;
+                            remain -= 4;
+                        }
+                        else {
+                            return(-1);
+                        }
+                    }
+                }
+                else
+#endif
+                {
+                    if (i->as32L()) {
+                        // fetch 32bit address into Id
+                        if (remain > 3) {
+                            i->modRMForm.Id = FetchDWORD(iptr);
+                            iptr += 4;
+                            remain -= 4;
+                        }
+                        else {
+                            return(-1);
+                        }
+                    }
+                    else {
+                        // fetch 16bit address into Id
+                        if (remain > 1) {
+                            i->modRMForm.Id = (Bit32u)FetchWORD(iptr);
+                            iptr += 2;
+                            remain -= 2;
+                        }
+                        else {
+                            return(-1);
+                        }
+                    }
+                }
+                break;
+
+            default:
+                break;
+            }
+        }
+        else {
+            if (src == BX_SRC_VIB) {
+                if (remain != 0) {
+                    i->modRMForm.Ib[0] = *iptr++;
+                    remain--;
+                }
+                else {
+                    return(-1);
+                }
+            }
+        }
+    }
+    return 0;
+}
+

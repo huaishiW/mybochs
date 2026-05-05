@@ -983,7 +983,7 @@ bx_hostpageaddr_t BX_CPU_C::getHostMemAddr(bx_phy_address paddr, unsigned rw)
 #endif
 
 #if BX_SUPPORT_APIC
-    if (BX_CPU_THIS_PTR lapic->is_selected(paddr))
+    if (false)//注释，这里原本是这样的(BX_CPU_THIS_PTR lapic->is_selected(paddr))
         return 0; // Vetoed!  APIC address space
 #endif
 
@@ -1132,7 +1132,7 @@ Bit32u BX_CPU_C::check_leaf_entry_faults(bx_address laddr, Bit64u leaf_entry, Bi
         //  - R/W bit=0 and Dirty=1 for leaf entry
         bool shadow_stack_page = (IS_WRITEABLE_PAGE(combined_access) != 0) && ((leaf_entry & 0x40) != 0) && ((leaf_entry & 0x02) == 0);
         if (!shadow_stack_page) {
-            BX_DEBUG(("shadow stack access to not shadow stack page CA=%x entry=%x\n", combined_access, Bit32u(leaf_entry & 0xfff)));
+//debug            BX_DEBUG(("shadow stack access to not shadow stack page CA=%x entry=%x\n", combined_access, Bit32u(leaf_entry & 0xfff)));
             page_fault(ERROR_PROTECTION, laddr, user, rw);
         }
 
@@ -1140,7 +1140,7 @@ Bit32u BX_CPU_C::check_leaf_entry_faults(bx_address laddr, Bit64u leaf_entry, Bi
 
         // must be to shadow stack page, check that U/S match
         if ((combined_access & BX_COMBINED_ACCESS_USER) ^ (user << 2)) {
-            BX_DEBUG(("shadow stack U/S access mismatch"));
+//debug            BX_DEBUG(("shadow stack U/S access mismatch"));
             page_fault(ERROR_PROTECTION, laddr, user, rw);
         }
     }

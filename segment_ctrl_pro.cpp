@@ -515,3 +515,141 @@ bool BX_CPU_C::set_segment_ar_data(bx_segment_reg_t* seg, bool valid,
     return d->valid;
 }
 
+BX_CPP_INLINE void BX_CPU_C::validate_seg_reg(unsigned seg)
+{
+    /*
+       FOR (seg = ES, DS, FS, GS)
+       DO
+         IF ((seg.attr.dpl < CPL) && ((seg.attr.type = 'data')
+                  || (seg.attr.type = 'non-conforming-code')))
+         {
+            seg = NULL // can't use lower dpl data segment at higher cpl
+         }
+       END
+    */
+
+    bx_segment_reg_t* segment = &BX_CPU_THIS_PTR sregs[seg];
+
+    if (segment->cache.dpl < CPL)
+    {
+        // invalidate if data or non-conforming code segment
+        if (segment->cache.valid == 0 || segment->cache.segment == 0 ||
+            IS_DATA_SEGMENT(segment->cache.type) ||
+            IS_CODE_SEGMENT_NON_CONFORMING(segment->cache.type))
+        {
+            segment->selector.value = 0;
+            segment->cache.valid = 0;
+        }
+    }
+}
+
+
+void BX_CPU_C::validate_seg_regs(void)
+{
+    validate_seg_reg(BX_SEG_REG_ES);
+    validate_seg_reg(BX_SEG_REG_DS);
+    validate_seg_reg(BX_SEG_REG_FS);
+    validate_seg_reg(BX_SEG_REG_GS);
+}
+
+#if BX_SUPPORT_X86_64
+void BX_CPU_C::fetch_raw_descriptor_64(const bx_selector_t* selector,
+    Bit32u* dword1, Bit32u* dword2, Bit32u* dword3, unsigned exception_no)
+{
+    Bit32u index = selector->index;
+    bx_address offset;
+
+    if (selector->ti == 0) { /* GDT */
+        if ((index * 8 + 15) > BX_CPU_THIS_PTR gdtr.limit) {
+//error            BX_ERROR(("fetch_raw_descriptor64: GDT: index (%x) %x > limit (%x)",
+//同上                index * 8 + 15, index, BX_CPU_THIS_PTR gdtr.limit));
+//注释，exception            exception(exception_no, selector->value & 0xfffc);
+        }
+        offset = BX_CPU_THIS_PTR gdtr.base + index * 8;
+    }
+    else { /* LDT */
+        if (BX_CPU_THIS_PTR ldtr.cache.valid == 0) {
+//error            BX_ERROR(("fetch_raw_descriptor64: LDTR.valid=0"));
+//注释，exception            exception(exception_no, selector->value & 0xfffc);
+        }
+        if ((index * 8 + 15) > BX_CPU_THIS_PTR ldtr.cache.u.segment.limit_scaled) {
+//error            BX_ERROR(("fetch_raw_descriptor64: LDT: index (%x) %x > limit (%x)",
+//同上                 index * 8 + 15, index, BX_CPU_THIS_PTR ldtr.cache.u.segment.limit_scaled));
+//注释，exception            exception(exception_no, selector->value & 0xfffc);
+        }
+        offset = BX_CPU_THIS_PTR ldtr.cache.u.segment.base + index * 8;
+    }
+
+    Bit64u raw_descriptor1 = system_read_qword(offset);
+    Bit64u raw_descriptor2 = system_read_qword(offset + 8);
+
+    if (raw_descriptor2 & BX_CONST64(0x00001F0000000000)) {
+//error        BX_ERROR(("fetch_raw_descriptor64: extended attributes DWORD4 TYPE != 0"));
+//注释，exception        exception(BX_GP_EXCEPTION, selector->value & 0xfffc);
+    }
+
+    *dword1 = GET32L(raw_descriptor1);
+    *dword2 = GET32H(raw_descriptor1);
+    *dword3 = GET32L(raw_descriptor2);
+}
+
+bool BX_CPU_C::fetch_raw_descriptor2_64(const bx_selector_t* selector, Bit32u* dword1, Bit32u* dword2, Bit32u* dword3)
+{
+    Bit32u index = selector->index;
+    bx_address offset;
+
+    if (selector->ti == 0) { /* GDT */
+        if ((index * 8 + 15) > BX_CPU_THIS_PTR gdtr.limit) {
+//error            BX_ERROR(("fetch_raw_descriptor2_64: GDT: index (%x) %x > limit (%x)",
+//同上                index * 8 + 15, index, BX_CPU_THIS_PTR gdtr.limit));
+            return false;
+        }
+        offset = BX_CPU_THIS_PTR gdtr.base + index * 8;
+    }
+    else { /* LDT */
+        if (BX_CPU_THIS_PTR ldtr.cache.valid == 0) {
+//error            BX_ERROR(("fetch_raw_descriptor2_64: LDTR.valid=0"));
+            return false;
+        }
+        if ((index * 8 + 15) > BX_CPU_THIS_PTR ldtr.cache.u.segment.limit_scaled) {
+//error            BX_ERROR(("fetch_raw_descriptor2_64: LDT: index (%x) %x > limit (%x)",
+//同上                index * 8 + 15, index, BX_CPU_THIS_PTR ldtr.cache.u.segment.limit_scaled));
+            return false;
+        }
+        offset = BX_CPU_THIS_PTR ldtr.cache.u.segment.base + index * 8;
+    }
+
+    Bit64u raw_descriptor1 = system_read_qword(offset);
+    Bit64u raw_descriptor2 = system_read_qword(offset + 8);
+
+    if (raw_descriptor2 & BX_CONST64(0x00001F0000000000)) {
+//error        BX_ERROR(("fetch_raw_descriptor2_64: extended attributes DWORD4 TYPE != 0"));
+        return false;
+    }
+
+    *dword1 = GET32L(raw_descriptor1);
+    *dword2 = GET32H(raw_descriptor1);
+    *dword3 = GET32L(raw_descriptor2);
+
+    return true;
+}
+#endif
+
+void BX_CPP_AttrRegparmN(3)
+BX_CPU_C::load_ss(bx_selector_t* selector, bx_descriptor_t* descriptor, Bit8u cpl)
+{
+    // Add cpl to the selector value.
+    selector->value = (BX_SELECTOR_RPL_MASK & selector->value) | cpl;
+
+    if ((selector->value & BX_SELECTOR_RPL_MASK) != 0)
+        touch_segment(selector, descriptor);
+
+    BX_CPU_THIS_PTR sregs[BX_SEG_REG_SS].selector = *selector;
+    BX_CPU_THIS_PTR sregs[BX_SEG_REG_SS].cache = *descriptor;
+    BX_CPU_THIS_PTR sregs[BX_SEG_REG_SS].selector.rpl = cpl;
+    BX_CPU_THIS_PTR sregs[BX_SEG_REG_SS].cache.valid = SegValidCache;
+
+    invalidate_stack_cache();
+}
+
+

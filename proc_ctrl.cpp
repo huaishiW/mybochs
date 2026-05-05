@@ -34,6 +34,30 @@
 
 #include "ia_opcodes.h"
 
+void BX_CPP_AttrRegparmN(1) BX_CPU_C::BxError(bxInstruction_c* i)
+{
+    unsigned ia_opcode = i->getIaOpcode();
+
+    if (ia_opcode == BX_IA_ERROR) {
+//debug        BX_DEBUG(("BxError: Encountered an unknown instruction (signalling #UD)"));
+
+//logio.h        if (LOG_THIS getonoff(LOGLEV_DEBUG))
+//Õ¨…œ            debug_disasm_instruction(BX_CPU_THIS_PTR prev_rip);
+    }
+    else {
+#if 0 //debug
+        BX_DEBUG(("%s: instruction not supported - signalling #UD", get_bx_opcode_name(ia_opcode)));
+        for (unsigned n = 0; n < BX_ISA_EXTENSIONS_ARRAY_SIZE; n++)
+            BX_DEBUG(("ia_extensions_bitmask[%d]: %08x", n, BX_CPU_THIS_PTR ia_extensions_bitmask[n]));
+#endif
+    }
+
+//◊¢ Õ£¨exception    exception(BX_UD_EXCEPTION, 0);
+
+    BX_NEXT_TRACE(i); // keep compiler happy
+}
+
+
 void BX_CPU_C::handleCpuModeChange(void)
 {
     unsigned mode = BX_CPU_THIS_PTR cpu_mode;

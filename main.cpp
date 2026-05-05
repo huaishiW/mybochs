@@ -171,7 +171,7 @@ void init() {
 
     BX_MEM(0)->init_memory(0x0000000002000000, 0x0000000002000000, 0x00020000);
 
-    BX_MEM(0)->load_ROM("D:\mybochs_wu\BIOS-bochs-latest", 0, 0);
+    BX_MEM(0)->load_ROM("BIOS-bochs-latest", 0, 0);
 
 #if BX_SUPPORT_SMP == 0
     BX_CPU(0)->initialize();

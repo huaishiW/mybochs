@@ -592,7 +592,7 @@ typedef Bit64u bx_ptr_equiv_t;
 #define BX_SUPPORT_FPU 1
 #define BX_SUPPORT_3DNOW 1
 #define BX_SUPPORT_PKEYS 0
-#define BX_SUPPORT_CET 0  //注释，目前用不上
+#define BX_SUPPORT_CET 1  //注释，5.5解开
 #define BX_SUPPORT_UINTR 0
 #define BX_SUPPORT_MONITOR_MWAIT 1
 #define BX_SUPPORT_PERFMON 1

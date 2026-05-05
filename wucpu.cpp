@@ -1,4 +1,4 @@
-/////////////////////////////////////////////////////////////////////////
+ï»¿/////////////////////////////////////////////////////////////////////////
 // $Id$
 /////////////////////////////////////////////////////////////////////////
 //
@@ -28,9 +28,15 @@
 #include "pc_system.h"
 #include "cpustats.h"
 
+#include "md5.h"
+
 void qwq() {
-    printf("qwq");
+    printf("æ­¤å¤„é—æ¼å‡½æ•°");
 }
+
+Bit8u g_test_buff[1024 * 1024 * 1] = { 0 };
+Bit8u g_test_buff1[1024 * 1024 * 1] = { 0 };
+int w_icount = 0;
 
 //cpu.cc 33
 #if BX_SUPPORT_HANDLERS_CHAINING_SPEEDUPS
@@ -66,7 +72,7 @@ void BX_CPU_C::cpu_loop(void)
 #if BX_DEBUGGER
     BX_ASSERT(!bx_dbg.debugger_active);
 #endif
-#if 0 //×¢ÊÍ Ê±ÖÓµÚÒ»ÌõÖ¸ÁîÓÃ²»ÉÏÏÈ×¢ÊÍ
+#if 0 //æ³¨é‡Š æ—¶é’Ÿç¬¬ä¸€æ¡æŒ‡ä»¤ç”¨ä¸ä¸Šå…ˆæ³¨é‡Š
     if (setjmp(BX_CPU_THIS_PTR jmp_buf_env)) {
         // can get here only from exception function or VMEXIT
         BX_CPU_THIS_PTR icount++;
@@ -96,7 +102,7 @@ void BX_CPU_C::cpu_loop(void)
 
     while (1) {
 
-#if 0 //×¢ÊÍ£¬ÕâÒ»²¿·ÖÊÇÖÐ¶ÏµÄ
+#if 0 //æ³¨é‡Šï¼Œè¿™ä¸€éƒ¨åˆ†æ˜¯ä¸­æ–­çš„
         // check on events which occurred for previous instructions (traps)
         // and ones which are asynchronous to the CPU (hardware interrupts)
         if (BX_CPU_THIS_PTR async_event) {
@@ -120,7 +126,7 @@ void BX_CPU_C::cpu_loop(void)
 
             BX_SYNC_TIME_IF_SINGLE_PROCESSOR(0);
 
-        //×¢ÊÍ    if (BX_CPU_THIS_PTR async_event) break;
+        //æ³¨é‡Š    if (BX_CPU_THIS_PTR async_event) break;
 
             i = getICacheEntry()->i;
         }
@@ -130,10 +136,41 @@ void BX_CPU_C::cpu_loop(void)
 
         for (;;) {
 
+            int cpudatalen = sizeof(bx_gen_reg_t);
+
             // want to allow changing of the instruction inside instrumentation callback
             BX_INSTR_BEFORE_EXECUTION(BX_CPU_ID, i);
             RIP += i->ilen();
+            if (w_icount == 0)
+            {
+                printf("stop");
+            }
             BX_CPU_CALL_METHOD(i->execute1, (i)); // might iterate repeat instruction
+
+            memcpy(g_test_buff, BX_CPU_THIS_PTR gen_reg, cpudatalen * 20);
+            unsigned char* qwq = (unsigned char*)g_test_buff;
+            unsigned char decrypt[16];
+            MD5_CTX md5;
+            MD5Init(&md5);
+            //MD5Update(&md5, qwq, (32 + 1) * 8);
+            MD5Update(&md5, qwq, cpudatalen * 20);// +gp_ComputerData->mp_cmpt_data->bc_data.FWCfgStateDEV.entries[0]->len + gp_ComputerData->mp_cmpt_data->bc_data.FWCfgStateDEV.entries[1]->len);
+
+            MD5Final(&md5, decrypt);
+
+            printf("\n%05d: ", w_icount++);
+
+
+            for (int j = 0; j < 4; j++)
+            {
+                printf("%02x", decrypt[j]);
+            }
+            printf(" RIP=%ld ", RIP);
+
+            if (w_icount == 17)
+            {
+                int ht = 0;
+            }
+
             BX_CPU_THIS_PTR prev_rip = RIP; // commit new RIP
             BX_INSTR_AFTER_EXECUTION(BX_CPU_ID, i);
             BX_CPU_THIS_PTR icount++;
@@ -156,7 +193,7 @@ void BX_CPU_C::cpu_loop(void)
 #endif
 
         // clear stop trace magic indication that probably was set by repeat or branch32/64
-    //×¢ÊÍ    BX_CPU_THIS_PTR async_event &= ~BX_ASYNC_EVENT_STOP_TRACE;
+    //æ³¨é‡Š    BX_CPU_THIS_PTR async_event &= ~BX_ASYNC_EVENT_STOP_TRACE;
 
     }  // while (1)
 }
@@ -190,8 +227,8 @@ bxICacheEntry_c* BX_CPU_C::getICacheEntry(void)
         bxInstruction_c* i = entry->i;
         if (i->getIaOpcode() != (long64_mode() ? BX_IA_ENDBRANCH64 : BX_IA_ENDBRANCH32) && i->getIaOpcode() != BX_IA_INT3) {
             if (LegacyEndbranchTreatment(CPL)) {
-                BX_ERROR(("Endbranch is expected for CPL=%d", CPL));
-                exception(BX_CP_EXCEPTION, BX_CP_ENDBRANCH);
+//error                BX_ERROR(("Endbranch is expected for CPL=%d", CPL));
+//æ³¨é‡Šï¼Œexception                exception(BX_CP_EXCEPTION, BX_CP_ENDBRANCH);
             }
         }
     }
@@ -208,11 +245,10 @@ void BX_CPU_C::prefetch(void)
     INC_ICACHE_STAT(iCachePrefetch);
 
 #if BX_SUPPORT_X86_64
-    //if (long64_mode()) {
-    if(0){ //×Ô¼º¸ÄµÄ
+    if (long64_mode()) {
         if (!IsCanonicalAccess(RIP, BX_EXECUTE, USER_PL)) {
 //            BX_ERROR(("prefetch: #GP(0): RIP crossed canonical boundary"));
-//×¢ÊÍ£¬exception            exception(BX_GP_EXCEPTION, 0);
+//æ³¨é‡Šï¼Œexception            exception(BX_GP_EXCEPTION, 0);
         }
 
         // linear address is equal to RIP in 64-bit long mode
@@ -231,12 +267,12 @@ void BX_CPU_C::prefetch(void)
         if (USER_PL && BX_CPU_THIS_PTR get_VIP() && BX_CPU_THIS_PTR get_VIF()) {
             if (BX_CPU_THIS_PTR cr4.get_PVI() | (v8086_mode() && BX_CPU_THIS_PTR cr4.get_VME())) {
 //                BX_ERROR(("prefetch: inconsistent VME state"));
-//×¢ÊÍ                exception(BX_GP_EXCEPTION, 0);
+//æ³¨é‡Š                exception(BX_GP_EXCEPTION, 0);
             }
         }
 #endif
 
-//×¢ÊÍ        BX_CLEAR_64BIT_HIGH(BX_64BIT_REG_RIP); /* avoid 32-bit EIP wrap */
+//æ³¨é‡Š        BX_CLEAR_64BIT_HIGH(BX_64BIT_REG_RIP); /* avoid 32-bit EIP wrap */
         laddr = get_laddr32(BX_SEG_REG_CS, EIP);
         pageOffset = PAGE_OFFSET(laddr);
 
@@ -246,7 +282,7 @@ void BX_CPU_C::prefetch(void)
         Bit32u limit = BX_CPU_THIS_PTR sregs[BX_SEG_REG_CS].cache.u.segment.limit_scaled;
         if (EIP > limit) {
 //            BX_ERROR(("prefetch: EIP [%08x] > CS.limit [%08x]", EIP, limit));
-//×¢ÊÍ£¬exception            exception(BX_GP_EXCEPTION, 0);
+//æ³¨é‡Šï¼Œexception            exception(BX_GP_EXCEPTION, 0);
         }
 
         BX_CPU_THIS_PTR eipPageWindowSize = 4096;

@@ -785,3 +785,607 @@ int BX_CPU_C::load_MSRs(const char* file)
 }
 
 #endif
+
+#if BX_CPU_LEVEL >= 6
+bool isMemTypeValidMTRR(unsigned memtype)
+{
+    switch (memtype) {
+    case BX_MEMTYPE_UC:
+    case BX_MEMTYPE_WC:
+    case BX_MEMTYPE_WT:
+    case BX_MEMTYPE_WP:
+    case BX_MEMTYPE_WB:
+        return true;
+    default:
+        return false;
+    }
+}
+
+BX_CPP_INLINE bool isMemTypeValidPAT(unsigned memtype)
+{
+    return (memtype == 0x07) /* UC- */ || isMemTypeValidMTRR(memtype);
+}
+
+bool isValidMSR_PAT(Bit64u pat_val)
+{
+    // use packed register as 64-bit value with convinient accessors
+    BxPackedRegister pat_msr = pat_val;
+    for (unsigned i = 0; i < 8; i++)
+        if (!isMemTypeValidPAT(pat_msr.ubyte(i))) return false;
+
+    return true;
+}
+
+bool isValidMSR_FixedMTRR(Bit64u fixed_mtrr_val)
+{
+    // use packed register as 64-bit value with convinient accessors
+    BxPackedRegister fixed_mtrr_msr = fixed_mtrr_val;
+    for (unsigned i = 0; i < 8; i++)
+        if (!isMemTypeValidMTRR(fixed_mtrr_msr.ubyte(i))) return false;
+
+    return true;
+}
+#endif
+
+bool isValidMSR_IA32_SPEC_CTRL(Bit64u val_64)
+{
+    //     [0] - Enable IBRS: Indirect Branch Restricted Speculation
+    //     [1] - Enable STIBP: Single Thread Indirect Branch Predictors
+    //     [2] - Enable SSCB: Speculative Store Bypass Disable
+    //     [3] - IPRED_DIS_U: IPRED_DIS control for CPL3
+    //     [4] - IPRED_DIS_S: IPRED_DIS control for CPL0-2
+    //     [5] - RRSBA_DIS_U: RRSBA_DIS control for CPL3
+    //     [6] - RRSBA_DIS_S: RRSBA_DIS control for CPL0-2
+    //     [7] - PSFD: Disable Fast Store Forwarding Predictor
+    //     [8] - DDPD_U: Disable Data Dependent Prefetcher
+    //     [9] - reserved
+    //    [10] - BHI_DIS_S: Enables BHI_DIS_S behavior
+    // [63:11] - reserved
+    if (val_64 & ~(BX_CONST64(0x5FF)))
+        return false;
+
+    return true;
+}
+
+#if BX_CPU_LEVEL >= 5
+bool BX_CPP_AttrRegparmN(2) BX_CPU_C::wrmsr(Bit32u index, Bit64u val_64)
+{
+    Bit32u val32_lo = GET32L(val_64);
+    Bit32u val32_hi = GET32H(val_64);
+
+    BX_INSTR_WRMSR(BX_CPU_ID, index, val_64);
+
+//debug    BX_DEBUG(("WRMSR: write %08x:%08x to MSR %x", val32_hi, val32_lo, index));
+
+#if BX_SUPPORT_VMX >= 2
+    VMCS_CACHE* vm = &BX_CPU_THIS_PTR vmcs;
+    if (BX_CPU_THIS_PTR in_vmx_guest) {
+        if (vm->vmexec_ctrls2.VIRTUALIZE_X2APIC_MODE()) {
+            if (Virtualize_X2APIC_Write(index, val_64))
+                return true;
+        }
+    }
+#endif
+
+#if BX_CPU_LEVEL >= 6
+    if (is_cpu_extension_supported(BX_ISA_X2APIC)) {
+        if (is_x2apic_msr_range(index)) {
+            if (x2apic_mode())
+                return BX_CPU_THIS_PTR lapic->write_x2apic(index, val32_hi, val32_lo);
+            else
+                return false;
+        }
+    }
+#endif
+
+    if (index < BX_MSR_MAX_INDEX) {
+        if (!msr_desc[index]) return handle_unknown_wrmsr(index, val_64);
+        if (!is_cpu_extension_supported(msr_desc[index]->get_cpu_feature())) {
+            //error      BX_ERROR(("WRMSR %s: '%s' feature not enabled in the cpu model", msr_desc[index]->get_name(), get_cpu_feature_name(msr_desc[index]->get_cpu_feature())));
+            return handle_unknown_wrmsr(index, val_64);
+        }
+
+        switch (index) {
+#if BX_SUPPORT_PERFMON
+        case BX_MSR_PERFEVTSEL0:
+        case BX_MSR_PERFEVTSEL1:
+        case BX_MSR_PERFEVTSEL2:
+        case BX_MSR_PERFEVTSEL3:
+        case BX_MSR_PERFEVTSEL4:
+        case BX_MSR_PERFEVTSEL5:
+        case BX_MSR_PERFEVTSEL6:
+        case BX_MSR_PERFEVTSEL7:
+//info            BX_INFO(("WRMSR: write into MSR_IA32_PERFEVTSEL%d: %08x:%08x", index - BX_MSR_PERFEVTSEL0, val32_hi, val32_lo));
+            return handle_unknown_wrmsr(index, val_64);
+#endif
+
+#if BX_CPU_LEVEL >= 6
+        case BX_MSR_SYSENTER_CS:
+            BX_CPU_THIS_PTR msr.sysenter_cs_msr = val32_lo;
+            break;
+
+        case BX_MSR_SYSENTER_ESP:
+#if BX_SUPPORT_X86_64
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to MSR_SYSENTER_ESP !"));
+                return false;
+            }
+#endif
+            BX_CPU_THIS_PTR msr.sysenter_esp_msr = val_64;
+            break;
+
+        case BX_MSR_SYSENTER_EIP:
+#if BX_SUPPORT_X86_64
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to MSR_SYSENTER_EIP !"));
+                return false;
+            }
+#endif
+            BX_CPU_THIS_PTR msr.sysenter_eip_msr = val_64;
+            break;
+#endif
+
+#if BX_CPU_LEVEL >= 6
+        case BX_MSR_MTRRCAP:
+            //error      BX_ERROR(("WRMSR: MTRRCAP is read only MSR"));
+            return false;
+
+        case BX_MSR_MTRRPHYSBASE0:
+        case BX_MSR_MTRRPHYSBASE1:
+        case BX_MSR_MTRRPHYSBASE2:
+        case BX_MSR_MTRRPHYSBASE3:
+        case BX_MSR_MTRRPHYSBASE4:
+        case BX_MSR_MTRRPHYSBASE5:
+        case BX_MSR_MTRRPHYSBASE6:
+        case BX_MSR_MTRRPHYSBASE7:
+            if (!IsValidPhyAddr(val_64)) {
+                //error      BX_ERROR(("WRMSR[0x%08x]: attempt to write invalid phy addr to variable range MTRR %08x:%08x", index, val32_hi, val32_lo));
+                return false;
+            }
+            // handle 8-11 reserved bits
+            if (!isMemTypeValidMTRR(val32_lo & 0xFFF)) {
+                //error      BX_ERROR(("WRMSR: attempt to write invalid Memory Type to BX_MSR_MTRRPHYSBASE"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.mtrrphys[index - BX_MSR_MTRRPHYSBASE0] = val_64;
+            break;
+        case BX_MSR_MTRRPHYSMASK0:
+        case BX_MSR_MTRRPHYSMASK1:
+        case BX_MSR_MTRRPHYSMASK2:
+        case BX_MSR_MTRRPHYSMASK3:
+        case BX_MSR_MTRRPHYSMASK4:
+        case BX_MSR_MTRRPHYSMASK5:
+        case BX_MSR_MTRRPHYSMASK6:
+        case BX_MSR_MTRRPHYSMASK7:
+            if (!IsValidPhyAddr(val_64)) {
+                //error      BX_ERROR(("WRMSR[0x%08x]: attempt to write invalid phy addr to variable range MTRR %08x:%08x", index, val32_hi, val32_lo));
+                return false;
+            }
+            // handle 10-0 reserved bits
+            if (val32_lo & 0x7ff) {
+                //error      BX_ERROR(("WRMSR[0x%08x]: variable range MTRR reserved bits violation %08x:%08x", index, val32_hi, val32_lo));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.mtrrphys[index - BX_MSR_MTRRPHYSBASE0] = val_64;
+            break;
+
+        case BX_MSR_MTRRFIX64K_00000:
+            if (!isValidMSR_FixedMTRR(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write invalid Memory Type to MSR_MTRRFIX64K_00000 !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.mtrrfix64k = val_64;
+            break;
+
+        case BX_MSR_MTRRFIX16K_80000:
+        case BX_MSR_MTRRFIX16K_A0000:
+            if (!isValidMSR_FixedMTRR(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write invalid Memory Type to MSR_MTRRFIX16K register !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.mtrrfix16k[index - BX_MSR_MTRRFIX16K_80000] = val_64;
+            break;
+
+        case BX_MSR_MTRRFIX4K_C0000:
+        case BX_MSR_MTRRFIX4K_C8000:
+        case BX_MSR_MTRRFIX4K_D0000:
+        case BX_MSR_MTRRFIX4K_D8000:
+        case BX_MSR_MTRRFIX4K_E0000:
+        case BX_MSR_MTRRFIX4K_E8000:
+        case BX_MSR_MTRRFIX4K_F0000:
+        case BX_MSR_MTRRFIX4K_F8000:
+            if (!isValidMSR_FixedMTRR(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write invalid Memory Type to fixed memory range MTRR !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.mtrrfix4k[index - BX_MSR_MTRRFIX4K_C0000] = val_64;
+            break;
+
+        case BX_MSR_MTRR_DEFTYPE:
+            if (!isMemTypeValidMTRR(val32_lo & 0xFF)) {
+                //error      BX_ERROR(("WRMSR: attempt to write invalid Memory Type to MSR_MTRR_DEFTYPE"));
+                return false;
+            }
+            if (val32_hi || (val32_lo & 0xfffff300)) {
+                //error      BX_ERROR(("WRMSR: attempt to reserved bits in MSR_MTRR_DEFTYPE"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.mtrr_deftype = val32_lo;
+            break;
+
+        case BX_MSR_PAT:
+            if (!isValidMSR_PAT(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write invalid Memory Type to MSR_PAT"));
+                return false;
+            }
+
+            BX_CPU_THIS_PTR msr.pat = val_64;
+            break;
+#endif
+
+        case BX_MSR_TSC:
+//info            BX_INFO(("WRMSR: write 0x%08x%08x to MSR_TSC", val32_hi, val32_lo));
+            BX_CPU_THIS_PTR set_TSC(val_64);
+            break;
+
+        case BX_MSR_TSC_ADJUST:
+            BX_CPU_THIS_PTR tsc_adjust = (Bit64s)val_64;
+            break;
+
+#if BX_SUPPORT_MONITOR_MWAIT
+        case BX_MSR_IA32_UMWAIT_CONTROL:
+            BX_CPU_THIS_PTR msr.ia32_umwait_ctrl = val32_lo;
+            break;
+#endif
+
+#if BX_SUPPORT_APIC
+        case BX_MSR_APICBASE:
+            return relocate_apic(val_64);
+#endif
+
+#if BX_CPU_LEVEL >= 6
+        case BX_MSR_XSS:
+        {
+            Bit32u xss_suport_mask = get_ia32_xss_allow_mask();
+            if (val_64 & ~Bit64u(xss_suport_mask)) {
+                //error      BX_ERROR(("WRMSR: attempt to set reserved/not supported bit in BX_MSR_XSS"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.ia32_xss = val_64;
+            break;
+        }
+#endif
+
+#if BX_SUPPORT_CET
+        case BX_MSR_IA32_U_CET:
+        case BX_MSR_IA32_S_CET:
+            if (!IsCanonical(val_64) || is_invalid_cet_control(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical or invalid value to BX_MSR_IA32_U_CET/BX_MSR_IA32_S_CET !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.ia32_cet_control[index == BX_MSR_IA32_U_CET] = val_64;
+            break;
+
+        case BX_MSR_IA32_PL0_SSP:
+        case BX_MSR_IA32_PL1_SSP:
+        case BX_MSR_IA32_PL2_SSP:
+        case BX_MSR_IA32_PL3_SSP:
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to BX_MSR_IA32_PLi_SSP !"));
+                return false;
+            }
+            if (val_64 & 0x03) {
+                //error      BX_ERROR(("WRMSR: attempt to write non 4byte-aligned address to BX_MSR_IA32_PLi_SSP !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.ia32_pl_ssp[index - BX_MSR_IA32_PL0_SSP] = val_64;
+            break;
+
+        case BX_MSR_IA32_INTERRUPT_SSP_TABLE_ADDR:
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to BX_MSR_IA32_INTERRUPT_SSP_TABLE_ADDR !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.ia32_interrupt_ssp_table = val_64;
+            break;
+#endif
+
+#if BX_SUPPORT_UINTR
+        case BX_MSR_IA32_UINTR_RR:
+            BX_CPU_THIS_PTR uintr.uirr = val_64;
+            uintr_uirr_update(); // potentially signal or clear user-level-interrupt
+            break;
+        case BX_MSR_IA32_UINTR_HANDLER:
+            if (!IsCanonical(val_64)) {
+                BX_ERROR(("WRMSR: attempt to write non-canonical value to BX_MSR_IA32_UINTR_HANDLER !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR uintr.ui_handler = val_64;
+            break;
+        case BX_MSR_IA32_UINTR_STACKADJUST:
+            if (!IsCanonical(val_64)) {
+                BX_ERROR(("WRMSR: attempt to write non-canonical value to BX_MSR_IA32_UINTR_STACKADJUST !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR uintr.stack_adjust = val_64;
+            break;
+        case BX_MSR_IA32_UINTR_MISC:
+            if (val_64 & BX_CONST64(0xffffff0000000000)) {
+                BX_ERROR(("WRMSR: attempt to write to reserved bits of BX_MSR_IA32_UINTR_MISC !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR uintr.uitt_size = GET32L(val_64);
+            BX_CPU_THIS_PTR uintr.uinv = GET32H(val_64);
+            break;
+        case BX_MSR_IA32_UINTR_PD:
+            if (!IsCanonical(val_64)) {
+                BX_ERROR(("WRMSR: attempt to write non-canonical value to BX_MSR_IA32_UINTR_PD !"));
+                return false;
+            }
+            if (val_64 & 0x3f) { // bits [5:0] are reserved and MBZ
+                BX_ERROR(("WRMSR: attempt to write to reserved bits of BX_MSR_IA32_UINTR_PD !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR uintr.upid_addr = val_64;
+            break;
+        case BX_MSR_IA32_UINTR_TT:
+            if (!IsCanonical(val_64)) {
+                BX_ERROR(("WRMSR: attempt to write non-canonical value to BX_MSR_IA32_UINTR_TT !"));
+                return false;
+            }
+            if (val_64 & 0x0E) { // bits [3:1] are reserved and MBZ
+                BX_ERROR(("WRMSR: attempt to write to reserved bits of BX_MSR_IA32_UINTR_TT !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR uintr.uitt_addr = val_64;
+            break;
+#endif
+
+#if BX_SUPPORT_PKEYS
+        case BX_MSR_IA32_PKRS:
+            BX_CPU_THIS_PTR pkrs = val_64;
+            set_PKeys(BX_CPU_THIS_PTR pkru, BX_CPU_THIS_PTR pkrs);
+            break;
+#endif
+
+#if BX_CPU_LEVEL >= 6
+        case BX_MSR_TSC_DEADLINE:
+            BX_CPU_THIS_PTR lapic->set_tsc_deadline(val_64);
+            break;
+#endif
+
+            // artificial MSR for MRSLIST serialization
+        case BX_MSR_IA32_BARRIER:
+            return true;
+
+            // SCA prevention MSRs
+        case BX_MSR_IA32_ARCH_CAPABILITIES:
+            //error      BX_ERROR(("WRMSR: IA32_ARCH_CAPABILITIES is read only MSR"));
+            return false;
+
+        case BX_MSR_IA32_SPEC_CTRL:
+#if BX_SUPPORT_VMX >= 2
+            if (BX_CPU_THIS_PTR in_vmx_guest && vm->vmexec_ctrls3.VIRTUALIZE_IA32_SPEC_CTRL())
+                val_64 = (BX_CPU_THIS_PTR msr.ia32_spec_ctrl & vm->ia32_spec_ctrl_mask) | (val_64 & ~vm->ia32_spec_ctrl_mask);
+#endif
+            if (!isValidMSR_IA32_SPEC_CTRL(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to set reserved bits of IA32_SPEC_CTRL: 0x" FMT_LL "x", val_64));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.ia32_spec_ctrl = GET32L(val_64);
+            break;
+
+        case BX_MSR_IA32_PRED_CMD:
+            //    [0] - Indirect Branch Prediction Barrier (IBPB)
+            // [63:1] - reserved
+            if (val_64 & ~(BX_CONST64(0x1))) {
+                //error      BX_ERROR(("WRMSR: attempt to set reserved bits of IA32_PRED_CMD !"));
+                return false;
+            }
+            // write only MSR, no need to remember written value
+            break;
+
+        case BX_MSR_IA32_FLUSH_CMD:
+            //    [0] - WBINVD DL1 Cache
+            // [63:1] - reserved
+            if (val_64 & ~(BX_CONST64(0x1))) {
+                //error      BX_ERROR(("WRMSR: attempt to set reserved bits of IA32_FLUSH_CMD !"));
+                return false;
+            }
+            // write only MSR, no need to remember written value
+            break;
+
+#if BX_SUPPORT_VMX
+            // Support only two bits: lock bit (bit 0) and VMX enable (bit 2)
+        case BX_MSR_IA32_FEATURE_CONTROL:
+            if (BX_CPU_THIS_PTR msr.ia32_feature_ctrl & 0x1) {
+                BX_ERROR(("WRMSR: IA32_FEATURE_CONTROL_MSR VMX lock bit is set !"));
+                return false;
+            }
+            /*
+                  if (val_64 & ~((Bit64u)(BX_IA32_FEATURE_CONTROL_BITS))) {
+                    BX_ERROR(("WRMSR: attempt to set reserved bits of IA32_FEATURE_CONTROL_MSR !"));
+                    return false;
+                  }
+            */
+            BX_CPU_THIS_PTR msr.ia32_feature_ctrl = val32_lo;
+            break;
+
+        case BX_MSR_VMX_BASIC:
+        case BX_MSR_VMX_PINBASED_CTRLS:
+        case BX_MSR_VMX_PROCBASED_CTRLS:
+        case BX_MSR_VMX_PROCBASED_CTRLS2:
+        case BX_MSR_VMX_PROCBASED_CTRLS3:
+        case BX_MSR_VMX_VMEXIT_CTRLS:
+        case BX_MSR_VMX_VMEXIT_CTRLS2:
+        case BX_MSR_VMX_VMENTRY_CTRLS:
+        case BX_MSR_VMX_MISC:
+        case BX_MSR_VMX_CR0_FIXED0:
+        case BX_MSR_VMX_CR0_FIXED1:
+        case BX_MSR_VMX_CR4_FIXED0:
+        case BX_MSR_VMX_CR4_FIXED1:
+        case BX_MSR_VMX_VMCS_ENUM:
+        case BX_MSR_VMX_EPT_VPID_CAP:
+        case BX_MSR_VMX_TRUE_PINBASED_CTRLS:
+        case BX_MSR_VMX_TRUE_PROCBASED_CTRLS:
+        case BX_MSR_VMX_TRUE_VMEXIT_CTRLS:
+        case BX_MSR_VMX_TRUE_VMENTRY_CTRLS:
+        case BX_MSR_VMX_VMFUNC:
+            BX_ERROR(("WRMSR: VMX read only MSR"));
+            return false;
+#endif
+
+        default:
+//panic            BX_PANIC(("WRMSR: missing MSR handling for MSR %08x", index));
+            return handle_unknown_wrmsr(index, val_64);
+        }
+    }
+    else {
+        switch (index) {
+#if BX_SUPPORT_SVM
+        case BX_SVM_VM_CR_MSR:
+            if (!is_cpu_extension_supported(BX_ISA_SVM)) {
+                BX_ERROR(("WRMSR SVM_VM_CR_MSR: SVM support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            Svm_Update_VM_CR_MSR(val_64);
+            break;
+
+        case BX_SVM_HSAVE_PA_MSR:
+            if (!is_cpu_extension_supported(BX_ISA_SVM)) {
+                BX_ERROR(("WRMSR SVM_HSAVE_PA_MSR: SVM support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            if (!IsValidPageAlignedPhyAddr(val_64)) {
+                BX_ERROR(("WRMSR SVM_HSAVE_PA_MSR: invalid or not page aligned physical address !"));
+            }
+            BX_CPU_THIS_PTR msr.svm_hsave_pa = val_64;
+            break;
+#endif
+
+        case BX_MSR_EFER:
+            if (!SetEFER(val_64)) return false;
+            break;
+
+        case BX_MSR_STAR:
+            if ((BX_CPU_THIS_PTR efer_suppmask & BX_EFER_SCE_MASK) == 0) {
+                //error      BX_ERROR(("WRMSR MSR_STAR: SYSCALL/SYSRET support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            BX_CPU_THIS_PTR msr.star = val_64;
+            break;
+
+#if BX_SUPPORT_X86_64
+        case BX_MSR_LSTAR:
+            if (!is_cpu_extension_supported(BX_ISA_LONG_MODE)) {
+                //error      BX_ERROR(("WRMSR MSR_LSTAR: long mode support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to MSR_LSTAR !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.lstar = val_64;
+            break;
+
+        case BX_MSR_CSTAR:
+            if (!is_cpu_extension_supported(BX_ISA_LONG_MODE)) {
+                //error      BX_ERROR(("WRMSR MSR_CSTAR: long mode support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to MSR_CSTAR !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.cstar = val_64;
+            break;
+
+        case BX_MSR_FMASK:
+            if (!is_cpu_extension_supported(BX_ISA_LONG_MODE)) {
+                //error      BX_ERROR(("WRMSR MSR_FMASK: long mode support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            BX_CPU_THIS_PTR msr.fmask = (Bit32u)val_64;
+            break;
+
+        case BX_MSR_FSBASE:
+            if (!is_cpu_extension_supported(BX_ISA_LONG_MODE)) {
+                //error      BX_ERROR(("WRMSR MSR_FSBASE: long mode support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to MSR_FSBASE !"));
+                return false;
+            }
+            MSR_FSBASE = val_64;
+            break;
+
+        case BX_MSR_GSBASE:
+            if (!is_cpu_extension_supported(BX_ISA_LONG_MODE)) {
+                //error      BX_ERROR(("WRMSR MSR_GSBASE: long mode support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to MSR_GSBASE !"));
+                return false;
+            }
+            MSR_GSBASE = val_64;
+            break;
+
+        case BX_MSR_KERNELGSBASE:
+            if (!is_cpu_extension_supported(BX_ISA_LONG_MODE)) {
+                //error      BX_ERROR(("WRMSR MSR_KERNELGSBASE: long mode support not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            if (!IsCanonical(val_64)) {
+                //error      BX_ERROR(("WRMSR: attempt to write non-canonical value to MSR_KERNELGSBASE !"));
+                return false;
+            }
+            BX_CPU_THIS_PTR msr.kernelgsbase = val_64;
+            break;
+
+        case BX_MSR_TSC_AUX:
+            if (!is_cpu_extension_supported(BX_ISA_RDTSCP)) {
+                //error      BX_ERROR(("WRMSR MSR_TSC_AUX: RDTSCP feature not enabled in the cpu model"));
+                return handle_unknown_wrmsr(index, val_64);
+            }
+            BX_CPU_THIS_PTR msr.tsc_aux = val32_lo;
+            break;
+#endif  // #if BX_SUPPORT_X86_64
+
+        default:
+            return handle_unknown_wrmsr(index, val_64);
+        }
+    }
+
+    return true;
+}
+
+bool BX_CPP_AttrRegparmN(2) BX_CPU_C::handle_unknown_wrmsr(Bit32u index, Bit64u val_64)
+{
+    // Try to check cpuid_t first (can implement some MSRs)
+    int result = BX_CPU_THIS_PTR cpuid->wrmsr(index, val_64);
+    if (result == 0)
+        return false; // #GP fault due to not supported MSR
+
+    if (result < 0) {
+        // cpuid_t have no idea about this MSR
+#if BX_CONFIGURE_MSRS
+        if (index < BX_MSR_MAX_INDEX && BX_CPU_THIS_PTR msrs[index]) {
+            if (!BX_CPU_THIS_PTR msrs[index]->set64(val_64)) {
+                //error      BX_ERROR(("WRMSR: Write failed to MSR %#x - #GP fault", index));
+                return false;
+            }
+            return true;
+        }
+#endif
+        // failed to find the MSR, could #GP or ignore it silently
+        //error      BX_ERROR(("WRMSR: Unknown register %#x", index));
+        if (!BX_CPU_THIS_PTR ignore_bad_msrs)
+            return false; // will result in #GP fault due to unknown MSR
+    }
+
+    return true;
+}
+
+#endif // BX_CPU_LEVEL >= 5
